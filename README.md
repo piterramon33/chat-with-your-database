@@ -50,7 +50,8 @@ Requires Python 3.11 or newer; the full test suite was run on 3.13.
 ## The sample database
 
 A small outdoor-gear store, "Trailhead Outfitters", with 7 tables and two years of data
-(2024-01-01 to 2025-12-31), generated from a fixed seed so it is identical on every machine.
+(2024-01-01 to 2025-12-31), generated from a fixed seed and fixed dates so the eval answers are
+reproducible (the databases built on Python 3.13 and 3.15 are identical row for row).
 
 | Table | Rows | What it holds |
 | --- | --- | --- |
@@ -71,10 +72,12 @@ The same text is embedded for retrieval and shown to the model.
 
 **Retrieval** ([retrieval.py](src/chatdb/retrieval.py)). Table descriptions and 18 example
 question/SQL pairs are embedded into two small in-memory vector indexes. For each question the
-assistant takes the 3 nearest tables and the 3 nearest examples, then adds the tables a closely
-matching example uses and any table on the foreign-key path between two selected tables, so the
-model can write the joins. The first attempt sees only those tables in detail (plus a one-line list
-of every table); a retry sees the whole schema, in case retrieval missed something.
+assistant takes the 3 nearest tables and the 3 nearest examples, then widens the table set so the
+model can write the joins: the tables used by the nearest example are added when that example is a
+close match, as is any table on the foreign-key path between two selected tables, and any declared
+companion (`order_items` always travels with `orders`, because only the order header says whether a
+sale counts). The first attempt sees only those tables in detail, plus a one-line list of every
+table; a retry sees the whole schema, in case retrieval missed something.
 
 **Generation** ([generation.py](src/chatdb/generation.py)). Claude returns structured output:
 `{answerable, sql, reason}`. It is told to decline, not approximate, when the data is not there.
@@ -124,9 +127,12 @@ settings (how similar an example must be before its tables are added, and the `o
 
 ### With the model (reproduce with `chatdb eval`)
 
-**Not measured yet.** Execution accuracy, valid SQL rate and retries per question need calls to
-Claude, and this project was built on a machine with no API key, so there are no numbers to report
-here. With `ANTHROPIC_API_KEY` set, `chatdb eval` asks all 30 questions plus 6 plain-language
+**Not measured yet, and the live model call has never been run.** This project was built on a
+machine with no API key. Execution accuracy, valid SQL rate and retries per question need calls to
+Claude, so there are no numbers to report here. The code that calls Claude is covered only by tests
+against a fake client and a check that the installed SDK accepts the parameters it sends
+([tests/test_generation.py](tests/test_generation.py)); expect to fix something on the first real
+run. With `ANTHROPIC_API_KEY` set, `chatdb eval` asks all 30 questions plus 6 plain-language
 requests to change data, prints the table below filled in, and saves the full report (every
 question, its SQL, outcome and timings) to `reports/`.
 
@@ -179,6 +185,8 @@ revenue formula), which is their purpose.
    ```
 
    On PostgreSQL every query also runs inside `SET TRANSACTION READ ONLY` with a `statement_timeout`.
+   **The PostgreSQL path is written but untested:** everything in this repository was run against
+   SQLite only. The role above is what makes it read-only; do not rely on the code alone.
 3. Write your own eval questions in the format of [eval/questions.json](eval/questions.json) and run
    `chatdb check` before `chatdb eval`.
 
@@ -187,10 +195,11 @@ revenue formula), which is their purpose.
 - **The default embedder is lexical, not semantic.** `HashingEmbedder` runs offline with no model
   download; it matches shared and similar-looking words, so a question phrased with synonyms the
   descriptions do not contain can miss a table. The retry with the full schema covers that case at
-  the cost of one extra model call. A dense embedder is available behind the same interface
-  (`CHATDB_EMBEDDER=fastembed`, `pip install "chatdb[dense]"`).
-- **The vector store is an in-memory NumPy index**, rebuilt at start-up. That is the right size for
-  7 tables and 18 examples; for hundreds of tables, swap `VectorIndex` for a real vector database.
+  the cost of one extra model call. An adapter for a dense embedder sits behind the same interface
+  (`CHATDB_EMBEDDER=fastembed`, `pip install "chatdb[dense]"`), but it has not been run or measured.
+- **The vector store is an in-memory NumPy index**, rebuilt at start-up. That was a design choice
+  for a corpus of 7 tables and 18 examples, not a limit of the approach; for hundreds of tables,
+  swap `VectorIndex` for a vector database such as Chroma or pgvector.
 - **A correct-looking answer can still be wrong.** The guard guarantees the query is safe, not that
   it means what the user meant. That is what the eval set measures, and why the SQL is always shown.
 - **The guard does not check column names**; a wrong column fails in the database and is retried.
