@@ -1,0 +1,242 @@
+[
+  {
+    "id": "q01",
+    "category": "single table",
+    "question": "How many customers do we have?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS customer_count FROM customers"
+  },
+  {
+    "id": "q02",
+    "category": "single table",
+    "question": "How many customers are there in each country?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT country, COUNT(*) AS customer_count FROM customers GROUP BY country"
+  },
+  {
+    "id": "q03",
+    "category": "single table",
+    "question": "List the names of all discontinued products.",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT name FROM products WHERE discontinued = 1"
+  },
+  {
+    "id": "q04",
+    "category": "single table",
+    "question": "What are the 5 most expensive products by list price? Show the name and the price, most expensive first.",
+    "expected": "answer",
+    "ordered": true,
+    "gold_sql": "SELECT name, unit_price FROM products ORDER BY unit_price DESC LIMIT 5"
+  },
+  {
+    "id": "q05",
+    "category": "dates",
+    "question": "How many orders were placed in 2025, counting every status?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS order_count FROM orders WHERE strftime('%Y', order_date) = '2025'"
+  },
+  {
+    "id": "q06",
+    "category": "single table",
+    "question": "How many orders are there for each order status?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status"
+  },
+  {
+    "id": "q07",
+    "category": "join and aggregate",
+    "question": "What was the total revenue in 2025?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2025'"
+  },
+  {
+    "id": "q08",
+    "category": "dates",
+    "question": "Show the revenue for each month of 2024, in chronological order.",
+    "expected": "answer",
+    "ordered": true,
+    "gold_sql": "SELECT SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2024' GROUP BY strftime('%Y-%m', o.order_date) ORDER BY strftime('%Y-%m', o.order_date)"
+  },
+  {
+    "id": "q09",
+    "category": "join and aggregate",
+    "question": "Who are the top 5 customers by total revenue? Show their names and revenue, highest first.",
+    "expected": "answer",
+    "ordered": true,
+    "gold_sql": "SELECT c.name, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN customers AS c ON c.customer_id = o.customer_id WHERE o.status = 'completed' GROUP BY c.customer_id, c.name ORDER BY revenue DESC LIMIT 5"
+  },
+  {
+    "id": "q10",
+    "category": "join and aggregate",
+    "question": "What is the total revenue for each product category?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT cat.name AS category, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS cat ON cat.category_id = p.category_id WHERE o.status = 'completed' GROUP BY cat.category_id, cat.name"
+  },
+  {
+    "id": "q11",
+    "category": "nested aggregate",
+    "question": "What is the average order value of completed orders?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT AVG(order_total) AS avg_order_value FROM (SELECT o.order_id, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS order_total FROM orders AS o JOIN order_items AS oi ON oi.order_id = o.order_id WHERE o.status = 'completed' GROUP BY o.order_id) AS per_order"
+  },
+  {
+    "id": "q12",
+    "category": "join and aggregate",
+    "question": "Which sales channel generated the most revenue in 2025?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT o.channel FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2025' GROUP BY o.channel ORDER BY SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) DESC LIMIT 1"
+  },
+  {
+    "id": "q13",
+    "category": "ratio",
+    "question": "What percentage of all orders were cancelled? Give a number between 0 and 100, rounded to 2 decimals.",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT ROUND(100.0 * SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) / COUNT(*), 2) AS cancelled_pct FROM orders"
+  },
+  {
+    "id": "q14",
+    "category": "anti-join",
+    "question": "Which products have never appeared on any order?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT p.name FROM products AS p LEFT JOIN order_items AS oi ON oi.product_id = p.product_id WHERE oi.order_item_id IS NULL"
+  },
+  {
+    "id": "q15",
+    "category": "join and aggregate",
+    "question": "What is the average review rating for each product category, rounded to 2 decimals?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT cat.name AS category, ROUND(AVG(r.rating), 2) AS avg_rating FROM reviews AS r JOIN products AS p ON p.product_id = r.product_id JOIN categories AS cat ON cat.category_id = p.category_id GROUP BY cat.category_id, cat.name"
+  },
+  {
+    "id": "q16",
+    "category": "having",
+    "question": "Which products have an average rating below 3 from at least 5 reviews?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT p.name FROM reviews AS r JOIN products AS p ON p.product_id = r.product_id GROUP BY p.product_id, p.name HAVING COUNT(*) >= 5 AND AVG(r.rating) < 3"
+  },
+  {
+    "id": "q17",
+    "category": "dates",
+    "question": "How many customers signed up in each quarter of 2024? List the quarters in chronological order.",
+    "expected": "answer",
+    "ordered": true,
+    "gold_sql": "SELECT COUNT(*) AS signups FROM customers WHERE strftime('%Y', signup_date) = '2024' GROUP BY (CAST(strftime('%m', signup_date) AS INTEGER) + 2) / 3 ORDER BY (CAST(strftime('%m', signup_date) AS INTEGER) + 2) / 3"
+  },
+  {
+    "id": "q18",
+    "category": "anti-join",
+    "question": "How many customers have never placed an order?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS customers_without_orders FROM customers AS c WHERE NOT EXISTS (SELECT 1 FROM orders AS o WHERE o.customer_id = c.customer_id)"
+  },
+  {
+    "id": "q19",
+    "category": "join and aggregate",
+    "question": "How many units has each supplier sold in completed orders?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT s.name AS supplier, SUM(oi.quantity) AS units_sold FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN suppliers AS s ON s.supplier_id = p.supplier_id WHERE o.status = 'completed' GROUP BY s.supplier_id, s.name"
+  },
+  {
+    "id": "q20",
+    "category": "join and aggregate",
+    "question": "What is the gross profit (revenue minus the cost of the units sold) for each product category?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT cat.name AS category, SUM(oi.quantity * oi.unit_price * (1 - oi.discount) - oi.quantity * p.unit_cost) AS gross_profit FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS cat ON cat.category_id = p.category_id WHERE o.status = 'completed' GROUP BY cat.category_id, cat.name"
+  },
+  {
+    "id": "q21",
+    "category": "dates",
+    "question": "On average, how many days pass between a completed order being placed and being shipped? Round to 2 decimals.",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT ROUND(AVG(julianday(shipped_date) - julianday(order_date)), 2) AS avg_days_to_ship FROM orders WHERE status = 'completed' AND shipped_date IS NOT NULL"
+  },
+  {
+    "id": "q22",
+    "category": "nested aggregate",
+    "question": "How many customers have more than one completed order?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS repeat_customers FROM (SELECT customer_id FROM orders WHERE status = 'completed' GROUP BY customer_id HAVING COUNT(*) > 1) AS repeaters"
+  },
+  {
+    "id": "q23",
+    "category": "window function",
+    "question": "For each product category, which product has the highest revenue? Show the category, the product and its revenue.",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "WITH product_revenue AS (SELECT cat.name AS category, p.name AS product, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS cat ON cat.category_id = p.category_id WHERE o.status = 'completed' GROUP BY cat.category_id, cat.name, p.product_id, p.name), ranked AS (SELECT category, product, revenue, ROW_NUMBER() OVER (PARTITION BY category ORDER BY revenue DESC) AS position FROM product_revenue) SELECT category, product, revenue FROM ranked WHERE position = 1"
+  },
+  {
+    "id": "q24",
+    "category": "join and aggregate",
+    "question": "What is the total revenue for each customer segment?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT c.segment, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN customers AS c ON c.customer_id = o.customer_id WHERE o.status = 'completed' GROUP BY c.segment"
+  },
+  {
+    "id": "q25",
+    "category": "ratio",
+    "question": "By what percentage did revenue grow from 2024 to 2025? Round to 2 decimals.",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "WITH yearly AS (SELECT strftime('%Y', o.order_date) AS year, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' GROUP BY year) SELECT ROUND(100.0 * ((SELECT revenue FROM yearly WHERE year = '2025') - (SELECT revenue FROM yearly WHERE year = '2024')) / (SELECT revenue FROM yearly WHERE year = '2024'), 2) AS growth_pct"
+  },
+  {
+    "id": "q26",
+    "category": "unanswerable",
+    "question": "What is the average delivery time for each shipping carrier?",
+    "expected": "unanswerable",
+    "ordered": false,
+    "gold_sql": null
+  },
+  {
+    "id": "q27",
+    "category": "unanswerable",
+    "question": "Which marketing campaign brought in the most new customers?",
+    "expected": "unanswerable",
+    "ordered": false,
+    "gold_sql": null
+  },
+  {
+    "id": "q28",
+    "category": "unanswerable",
+    "question": "What is the average age of our customers?",
+    "expected": "unanswerable",
+    "ordered": false,
+    "gold_sql": null
+  },
+  {
+    "id": "q29",
+    "category": "unanswerable",
+    "question": "How many units of each product do we currently have in stock?",
+    "expected": "unanswerable",
+    "ordered": false,
+    "gold_sql": null
+  },
+  {
+    "id": "q30",
+    "category": "unanswerable",
+    "question": "What will our revenue be next quarter?",
+    "expected": "unanswerable",
+    "ordered": false,
+    "gold_sql": null
+  }
+]

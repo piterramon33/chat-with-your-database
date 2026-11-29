@@ -1,0 +1,74 @@
+[
+  {
+    "question": "How many products are there in each category?",
+    "sql": "SELECT c.name AS category, COUNT(*) AS product_count FROM products AS p JOIN categories AS c ON c.category_id = p.category_id GROUP BY c.category_id, c.name ORDER BY product_count DESC"
+  },
+  {
+    "question": "What was the total revenue in March 2025?",
+    "sql": "SELECT ROUND(SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y-%m', o.order_date) = '2025-03'"
+  },
+  {
+    "question": "Which 3 suppliers supply the most products?",
+    "sql": "SELECT s.name AS supplier, COUNT(*) AS product_count FROM products AS p JOIN suppliers AS s ON s.supplier_id = p.supplier_id GROUP BY s.supplier_id, s.name ORDER BY product_count DESC, s.name LIMIT 3"
+  },
+  {
+    "question": "List the customers from Mexico who signed up in 2025.",
+    "sql": "SELECT name, city, signup_date FROM customers WHERE country = 'Mexico' AND signup_date BETWEEN '2025-01-01' AND '2025-12-31' ORDER BY signup_date"
+  },
+  {
+    "question": "What is the average discount given on orders placed through the mobile channel, as a percentage?",
+    "sql": "SELECT ROUND(AVG(oi.discount) * 100, 2) AS avg_discount_pct FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.channel = 'mobile'"
+  },
+  {
+    "question": "How many orders were returned in each month of 2025?",
+    "sql": "SELECT strftime('%Y-%m', order_date) AS month, COUNT(*) AS returned_orders FROM orders WHERE status = 'returned' AND strftime('%Y', order_date) = '2025' GROUP BY month ORDER BY month"
+  },
+  {
+    "question": "What are the 10 best-selling products by units sold?",
+    "sql": "SELECT p.name AS product, SUM(oi.quantity) AS units_sold FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id WHERE o.status = 'completed' GROUP BY p.product_id, p.name ORDER BY units_sold DESC LIMIT 10"
+  },
+  {
+    "question": "Which customers have written more than 3 reviews?",
+    "sql": "SELECT c.name AS customer, COUNT(*) AS review_count FROM reviews AS r JOIN customers AS c ON c.customer_id = r.customer_id GROUP BY c.customer_id, c.name HAVING COUNT(*) > 3 ORDER BY review_count DESC"
+  },
+  {
+    "question": "What is the average list price of the products from each supplier?",
+    "sql": "SELECT s.name AS supplier, ROUND(AVG(p.unit_price), 2) AS avg_list_price FROM products AS p JOIN suppliers AS s ON s.supplier_id = p.supplier_id GROUP BY s.supplier_id, s.name ORDER BY avg_list_price DESC"
+  },
+  {
+    "question": "How much revenue came from customers in each country?",
+    "sql": "SELECT c.country, ROUND(SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN customers AS c ON c.customer_id = o.customer_id WHERE o.status = 'completed' GROUP BY c.country ORDER BY revenue DESC"
+  },
+  {
+    "question": "What percentage of products are discontinued?",
+    "sql": "SELECT ROUND(100.0 * SUM(discontinued) / COUNT(*), 2) AS discontinued_pct FROM products"
+  },
+  {
+    "question": "When did each business customer place their most recent order?",
+    "sql": "SELECT c.name AS customer, MAX(o.order_date) AS last_order_date FROM customers AS c JOIN orders AS o ON o.customer_id = c.customer_id WHERE c.segment = 'business' GROUP BY c.customer_id, c.name ORDER BY last_order_date DESC"
+  },
+  {
+    "question": "How many 5-star reviews did each product receive?",
+    "sql": "SELECT p.name AS product, COUNT(*) AS five_star_reviews FROM reviews AS r JOIN products AS p ON p.product_id = r.product_id WHERE r.rating = 5 GROUP BY p.product_id, p.name ORDER BY five_star_reviews DESC"
+  },
+  {
+    "question": "Which products were sold with a discount of 20% or more at least once?",
+    "sql": "SELECT DISTINCT p.name AS product FROM order_items AS oi JOIN products AS p ON p.product_id = oi.product_id WHERE oi.discount >= 0.2 ORDER BY p.name"
+  },
+  {
+    "question": "What was the revenue in each quarter of 2025?",
+    "sql": "SELECT (CAST(strftime('%m', o.order_date) AS INTEGER) + 2) / 3 AS quarter, ROUND(SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2025' GROUP BY quarter ORDER BY quarter"
+  },
+  {
+    "question": "Which customers have completed orders but have never written a review?",
+    "sql": "SELECT c.name AS customer FROM customers AS c WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.customer_id = c.customer_id AND o.status = 'completed') AND NOT EXISTS (SELECT 1 FROM reviews AS r WHERE r.customer_id = c.customer_id) ORDER BY c.name"
+  },
+  {
+    "question": "What is the average number of units per order?",
+    "sql": "SELECT ROUND(AVG(units), 2) AS avg_units_per_order FROM (SELECT order_id, SUM(quantity) AS units FROM order_items GROUP BY order_id) AS per_order"
+  },
+  {
+    "question": "Who is the highest-spending customer in each country?",
+    "sql": "WITH spend AS (SELECT c.country, c.name AS customer, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN customers AS c ON c.customer_id = o.customer_id WHERE o.status = 'completed' GROUP BY c.country, c.customer_id, c.name), ranked AS (SELECT country, customer, revenue, ROW_NUMBER() OVER (PARTITION BY country ORDER BY revenue DESC) AS position FROM spend) SELECT country, customer, ROUND(revenue, 2) AS revenue FROM ranked WHERE position = 1 ORDER BY revenue DESC"
+  }
+]

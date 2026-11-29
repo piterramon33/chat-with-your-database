@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chatdb"
+version = "0.1.0"
+description = "Chat with your database: a text-to-SQL assistant that retrieves the relevant schema and example queries, validates the SQL it writes, and runs only safe, read-only queries."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "piterramon33" }]
+keywords = ["text-to-sql", "rag", "sqlglot", "sqlalchemy", "streamlit", "claude"]
+dependencies = [
+    "sqlalchemy>=2.0",
+    "sqlglot>=26.0",
+    "numpy>=1.26",
+    "pydantic>=2.7",
+    "anthropic>=1.0",
+    "streamlit>=1.40",
+    "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+# Dense sentence embeddings for retrieval (needs an onnxruntime wheel for your Python).
+dense = ["fastembed>=0.5"]
+# PostgreSQL driver, for pointing the assistant at a Postgres database.
+postgres = ["psycopg[binary]>=3.1"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+chatdb = "chatdb.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chatdb"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"

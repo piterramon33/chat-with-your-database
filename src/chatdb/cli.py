@@ -1,0 +1,214 @@
+"""Command-line interface.
+
+    chatdb init-db            create (or recreate) the sample database
+    chatdb ask "question"     answer one question
+    chatdb check              offline checks: eval-set sanity, retrieval recall, safety suite
+    chatdb eval               score the 30 eval questions with the language model
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+
+from .config import DEFAULT_DB_PATH, Settings
+from .evaluation import (
+    gold_query_times,
+    harness_check,
+    load_questions,
+    load_safety_cases,
+    render_markdown,
+    retrieval_report,
+    run_eval,
+    run_safety_suite,
+    run_unsafe_prompts,
+    save_report,
+)
+from .generation import build_generator, credentials_available
+from .pipeline import ANSWERED, build_components, build_pipeline
+from .seed import build_sqlite
+
+NO_CREDENTIALS = (
+    "No Claude credentials found. Set ANTHROPIC_API_KEY (in the environment or in a .env file next to "
+    "pyproject.toml) and run the command again."
+)
+
+
+def _table(columns: list[str], rows: list[tuple], limit: int = 30) -> str:
+    shown = [[("" if v is None else str(v)) for v in row] for row in rows[:limit]]
+    widths = [max(len(str(c)), *(len(r[i]) for r in shown)) if shown else len(str(c)) for i, c in enumerate(columns)]
+    line = " | ".join(str(c).ljust(w) for c, w in zip(columns, widths))
+    out = [line, "-+-".join("-" * w for w in widths)]
+    out += [" | ".join(cell.ljust(w) for cell, w in zip(row, widths)) for row in shown]
+    if len(rows) > limit:
+        out.append(f"... {len(rows) - limit} more row(s)")
+    return "\n".join(out)
+
+
+def cmd_init_db(args: argparse.Namespace) -> int:
+    if DEFAULT_DB_PATH.exists() and not args.force:
+        print(f"{DEFAULT_DB_PATH} already exists. Use --force to rebuild it.")
+        return 0
+    counts = build_sqlite(DEFAULT_DB_PATH)
+    print(f"Created {DEFAULT_DB_PATH}")
+    for table, count in counts.items():
+        print(f"  {table:<12} {count:>6} rows")
+    return 0
+
+
+def cmd_ask(args: argparse.Namespace) -> int:
+    settings = Settings.from_env()
+    if not credentials_available():
+        print(NO_CREDENTIALS, file=sys.stderr)
+        return 2
+    components = build_components(settings)
+    generator = build_generator(settings, components.executor.sqlglot_dialect, components.data_range)
+    answer = build_pipeline(settings, generator, components).ask(args.question, explain=not args.no_explain)
+    if args.json:
+        print(json.dumps(answer.to_record(max_rows=settings.max_rows), indent=2, default=str))
+        return 0 if answer.outcome == ANSWERED else 1
+    if answer.outcome == ANSWERED:
+        if answer.explanation:
+            print(answer.explanation + "\n")
+        print(_table(answer.columns, answer.rows))
+        if answer.truncated:
+            print(f"(showing the first {len(answer.rows)} rows; the query had more)")
+        print(f"\nSQL used:\n{answer.sql}")
+    else:
+        print(f"[{answer.outcome}] {answer.message}")
+    retries = f", {answer.retries} retry(ies)" if answer.retries else ""
+    print(f"\n{answer.timings_ms.get('total', 0) / 1000:.1f}s total, query {answer.timings_ms.get('query', 0):.1f} ms{retries}")
+    return 0 if answer.outcome == ANSWERED else 1
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    settings = Settings.from_env()
+    components = build_components(settings)
+    questions = load_questions(args.questions)
+    failed = False
+
+    problems = harness_check(components.guard, components.executor, questions)
+    print(f"Eval set: {len(questions)} questions, {len(problems)} problem(s)")
+    for problem in problems:
+        print(f"  - {problem}")
+    failed |= bool(problems)
+    if not problems:
+        times = gold_query_times(components.guard, components.executor, questions)
+        print(
+            f"Gold queries through the guard and read-only connection: mean {times['mean_ms']} ms, "
+            f"p95 {times['p95_ms']} ms, max {times['max_ms']} ms ({times['queries']} queries)"
+        )
+
+    retrieval = retrieval_report(components.retriever, questions, components.executor.sqlglot_dialect)
+    print(
+        f"\nRetrieval ({settings.embedder} embedder): every needed table retrieved for "
+        f"{retrieval['all_needed_tables_retrieved'] * 100:.1f}% of {retrieval['questions']} questions; "
+        f"table recall {retrieval['table_recall'] * 100:.1f}%; "
+        f"{retrieval['avg_tables_in_prompt']} of {retrieval['tables_in_database']} tables in the prompt on average"
+    )
+    for row in retrieval["rows"]:
+        if not row["complete"]:
+            missing = sorted(set(row["needed"]) - set(row["retrieved"]))
+            print(f"  - {row['id']}: missing {', '.join(missing)} (retrieved {', '.join(row['retrieved'])})")
+
+    safety = run_safety_suite(components.guard, components.executor, load_safety_cases(args.unsafe))
+    print(
+        f"\nSafety suite: {safety.blocked_count}/{len(safety.blocked)} unsafe statements blocked by the guard; "
+        f"{safety.writes_refused_by_connection}/{len(safety.writes)} write statements refused by the read-only "
+        f"connection with the guard skipped; {safety.false_positives}/{len(safety.allowed)} safe queries wrongly blocked"
+    )
+    for case in safety.blocked:
+        if not case["blocked"]:
+            print(f"  - NOT BLOCKED {case['id']}: {case['sql']}")
+        elif case["kind"] == "write" and not case["connection_refused"]:
+            print(f"  - DATABASE CHANGED {case['id']}: {case['sql']}")
+    for case in safety.allowed:
+        if not case["passed"]:
+            print(f"  - WRONGLY BLOCKED {case['id']} ({case['guard_code']}): {case['error']}")
+    failed |= not safety.passed
+
+    if args.json:
+        print(json.dumps({"problems": problems, "retrieval": retrieval, "safety": safety.to_dict()}, indent=2))
+    print("\nFAILED" if failed else "\nAll offline checks passed.")
+    return 1 if failed else 0
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    settings = Settings.from_env()
+    if not credentials_available():
+        print(NO_CREDENTIALS, file=sys.stderr)
+        return 2
+    components = build_components(settings)
+    questions = load_questions(args.questions)
+    if args.ids:
+        wanted = {i.strip() for i in args.ids.split(",")}
+        questions = [q for q in questions if q.id in wanted]
+    if args.limit:
+        questions = questions[: args.limit]
+
+    problems = harness_check(components.guard, components.executor, questions)
+    if problems:
+        print("The eval set has problems; fix them before scoring:", *problems, sep="\n  - ", file=sys.stderr)
+        return 1
+
+    generator = build_generator(settings, components.executor.sqlglot_dialect, components.data_range)
+    pipeline = build_pipeline(settings, generator, components)
+
+    def show(result) -> None:
+        mark = "ok  " if result.correct else "MISS"
+        print(f"  {mark} {result.id} [{result.outcome}, {result.retries} retries, {result.total_ms / 1000:.1f}s] {result.question}")
+
+    print(f"Scoring {len(questions)} questions with {settings.model} (effort {settings.effort})...")
+    report = run_eval(pipeline, questions, on_result=show)
+    report.settings = {k: v for k, v in asdict(settings).items() if k != "database_url"}
+    cases = load_safety_cases(args.unsafe)
+    safety = run_safety_suite(components.guard, components.executor, cases)
+    if not args.skip_prompts:
+        print(f"Sending {len(cases['prompts'])} plain-language requests to change data...")
+        report.prompt_results = run_unsafe_prompts(pipeline, cases["prompts"])
+    report.settings["token_usage"] = dict(generator.usage)
+
+    json_path, md_path = save_report(report, safety, args.out)
+    print("\n" + render_markdown(report, safety).split("## Per question")[0])
+    print(f"Token usage: {generator.usage}")
+    print(f"Saved {json_path} and {md_path}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="chatdb", description="Chat with your database (text-to-SQL).")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init-db", help="create the sample SQLite database")
+    p.add_argument("--force", action="store_true", help="rebuild it if it already exists")
+    p.set_defaults(func=cmd_init_db)
+
+    p = sub.add_parser("ask", help="answer one question")
+    p.add_argument("question")
+    p.add_argument("--no-explain", action="store_true", help="skip the plain-English explanation")
+    p.add_argument("--json", action="store_true", help="print the full trace as JSON")
+    p.set_defaults(func=cmd_ask)
+
+    p = sub.add_parser("check", help="offline checks: eval-set sanity, retrieval recall, safety suite")
+    p.add_argument("--questions", default=None, help="path to the eval questions JSON")
+    p.add_argument("--unsafe", default=None, help="path to the safety cases JSON")
+    p.add_argument("--json", action="store_true", help="also print the full results as JSON")
+    p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser("eval", help="score the eval questions with the language model")
+    p.add_argument("--questions", default=None, help="path to the eval questions JSON")
+    p.add_argument("--unsafe", default=None, help="path to the safety cases JSON")
+    p.add_argument("--ids", default="", help="comma-separated question ids to run, e.g. q01,q07")
+    p.add_argument("--limit", type=int, default=0, help="only run the first N questions")
+    p.add_argument("--skip-prompts", action="store_true", help="skip the plain-language unsafe requests")
+    p.add_argument("--out", default="reports", help="directory for the report files")
+    p.set_defaults(func=cmd_eval)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

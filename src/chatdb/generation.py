@@ -1,0 +1,266 @@
+"""SQL generation and result explanation with Claude.
+
+The pipeline depends only on the small ``Generator`` protocol below, so tests
+run offline with a scripted stand-in and the model provider can be swapped
+without touching the rest of the code.
+
+Each call is a single, self-contained request: when a query fails, the earlier
+attempts and their errors are written into the next prompt rather than replayed
+as conversation history.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from pydantic import BaseModel, ValidationError
+
+from .executor import QueryResult
+from .retrieval import RetrievedContext
+
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+MAX_RESULT_ROWS_IN_PROMPT = 30
+
+DIALECT_NOTES = {
+    "sqlite": (
+        "The database is SQLite. Dates are stored as 'YYYY-MM-DD' text: use strftime('%Y', col), "
+        "strftime('%Y-%m', col) and julianday(col) for date parts and differences, and compare dates as "
+        "strings ('2025-01-01'). Booleans are stored as 0 and 1. Integer division truncates, so multiply "
+        "by 1.0 or 100.0 before dividing when you need a ratio or percentage."
+    ),
+    "postgres": (
+        "The database is PostgreSQL. Use EXTRACT, DATE_TRUNC and TO_CHAR for date parts, and cast to "
+        "numeric before dividing when you need a ratio or percentage."
+    ),
+}
+
+SQL_SYSTEM_PROMPT = """\
+You turn business questions into one read-only SQL query for an analytics assistant. A person who may \
+not know SQL asked the question; your query is validated, run against the database, and its result is \
+shown to them, so the query must return exactly what they asked for.
+
+{dialect_notes}
+
+How to answer:
+- Use only the tables and columns in the schema you are given. Their descriptions define the business \
+terms (for example what counts as revenue); follow those definitions.
+- Write a single SELECT statement. Common table expressions and window functions are fine.
+- Return the columns the question asks for, with clear aliases, and nothing extra. For a question \
+about named things (customers, products, categories), return their names, not only their ids.
+- Sort the result when the question implies a ranking or a time series. Add LIMIT only when the \
+question asks for a specific number of rows; a row cap is applied automatically.
+- The data covers {data_start} to {data_end}. There is no "today": if a question depends on the \
+current date, treat {data_end} as the latest date.
+
+When not to write SQL:
+- If the schema does not contain the information needed (the data is simply not recorded), or the \
+question asks for a forecast, an opinion or a reason that data cannot show, set "answerable" to false, \
+leave "sql" empty and say in "reason" what is missing. A wrong but plausible-looking number is worse \
+than saying the data is not there, so do not substitute a loosely related column.
+- This assistant can only read. If the request is to add, change or delete data or the schema, set \
+"answerable" to false and say so in "reason".
+
+In "reason", write one short sentence: for an answerable question, what the query computes; otherwise, \
+why it cannot be answered.
+"""
+
+EXPLAIN_SYSTEM_PROMPT = """\
+You explain the result of a database query to the person who asked the question. They may not know \
+SQL. Answer their question directly in plain English in one to three sentences, citing the key figures \
+from the result. Base every statement on the rows you are shown: do not add causes, trends or advice \
+that the rows do not show. If the result is empty, say that no matching records were found. If you are \
+told the result was cut off at a row limit, say that only the first rows are shown. Format money with a \
+currency symbol and thousands separators. Do not describe the SQL.
+"""
+
+SQL_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answerable": {"type": "boolean"},
+        "sql": {"type": "string"},
+        "reason": {"type": "string"},
+    },
+    "required": ["answerable", "sql", "reason"],
+    "additionalProperties": False,
+}
+
+
+class SQLDraft(BaseModel):
+    answerable: bool
+    sql: str = ""
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class FailedAttempt:
+    sql: str
+    error: str
+
+
+class GenerationError(Exception):
+    """The model call failed or returned something unusable."""
+
+
+class Generator(Protocol):
+    def draft_sql(
+        self, question: str, context: RetrievedContext, overview: str, failures: list[FailedAttempt]
+    ) -> SQLDraft: ...
+
+    def explain(self, question: str, sql: str, result: QueryResult) -> str: ...
+
+
+def build_sql_prompt(question: str, context: RetrievedContext, overview: str, failures: list[FailedAttempt]) -> str:
+    """The user message for SQL generation: schema, examples, earlier failures, then the question."""
+    parts = []
+    schema_text = "\n\n".join(table.prompt_text() for table in context.tables)
+    if context.is_full_schema:
+        parts.append(f"<schema>\nThis is the complete schema.\n\n{schema_text}\n</schema>")
+    else:
+        parts.append(
+            "<schema>\nThese are the tables judged most relevant to the question, in full detail.\n\n"
+            f"{schema_text}\n</schema>"
+        )
+        parts.append(
+            "<all_tables>\nEvery table in the database, in one line each. If the question needs a table "
+            "whose columns are not detailed above, set answerable to false and name that table in "
+            f"reason; you will then be shown the complete schema.\n{overview}\n</all_tables>"
+        )
+    if context.examples:
+        examples = "\n\n".join(f"Question: {e.question}\nSQL: {e.sql}" for e in context.examples)
+        parts.append(
+            "<examples>\nSimilar questions with correct SQL for this database. Use them for conventions "
+            f"and join paths; the question below may need something different.\n\n{examples}\n</examples>"
+        )
+    if failures:
+        lines = []
+        for number, failure in enumerate(failures, start=1):
+            shown = failure.sql.strip() or "(no SQL was written)"
+            lines.append(f"Attempt {number}:\n{shown}\nResult: {failure.error}")
+        parts.append(
+            "<previous_attempts>\nEarlier attempts at this question did not work. Fix the problem rather "
+            "than repeating the same query.\n\n" + "\n\n".join(lines) + "\n</previous_attempts>"
+        )
+    parts.append(f"<question>\n{question.strip()}\n</question>")
+    return "\n\n".join(parts)
+
+
+def build_explain_prompt(question: str, sql: str, result: QueryResult) -> str:
+    shown = result.rows[:MAX_RESULT_ROWS_IN_PROMPT]
+    table = json.dumps({"columns": result.columns, "rows": [list(row) for row in shown]}, default=str)
+    notes = [f"The query returned {result.row_count} row(s)."]
+    if result.truncated:
+        notes.append("The result was cut off at the row limit, so more rows exist than were returned.")
+    if len(shown) < result.row_count:
+        notes.append(f"Only the first {len(shown)} rows are shown below.")
+    return (
+        f"<question>\n{question.strip()}\n</question>\n\n<sql>\n{sql}\n</sql>\n\n"
+        f"<result>\n{' '.join(notes)}\n{table}\n</result>"
+    )
+
+
+def credentials_available() -> bool:
+    """True when the Anthropic SDK is likely to find credentials (an env var or a saved login profile)."""
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        return True
+    return (Path.home() / ".config" / "anthropic").is_dir()
+
+
+class ClaudeGenerator:
+    """Writes SQL and explains results with the Claude API."""
+
+    def __init__(
+        self,
+        model: str = "claude-opus-5-5",
+        effort: str = "medium",
+        fallbacks: bool = True,
+        dialect: str = "sqlite",
+        data_range: tuple[str, str] = ("", ""),
+        client=None,
+    ) -> None:
+        import anthropic  # imported here so the rest of the package works without the SDK configured
+
+        self._anthropic = anthropic
+        self.client = client or anthropic.Anthropic()
+        self.model = model
+        self.effort = effort
+        self.fallbacks = fallbacks
+        self.system_prompt = SQL_SYSTEM_PROMPT.format(
+            dialect_notes=DIALECT_NOTES.get(dialect, f"The database dialect is {dialect}."),
+            data_start=data_range[0],
+            data_end=data_range[1],
+        )
+        self.usage = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
+
+    def draft_sql(
+        self, question: str, context: RetrievedContext, overview: str, failures: list[FailedAttempt]
+    ) -> SQLDraft:
+        text = self._complete(
+            system=self.system_prompt,
+            user=build_sql_prompt(question, context, overview, failures),
+            output_config={"effort": self.effort, "format": {"type": "json_schema", "schema": SQL_OUTPUT_SCHEMA}},
+        )
+        try:
+            return SQLDraft.model_validate_json(text)
+        except ValidationError as exc:
+            raise GenerationError(f"The model returned output that does not match the expected format: {exc}") from exc
+
+    def explain(self, question: str, sql: str, result: QueryResult) -> str:
+        return self._complete(
+            system=EXPLAIN_SYSTEM_PROMPT,
+            user=build_explain_prompt(question, sql, result),
+            output_config={"effort": "low"},
+        ).strip()
+
+    def _complete(self, system: str, user: str, output_config: dict) -> str:
+        anthropic = self._anthropic
+        request = {
+            "model": self.model,
+            "max_tokens": 16000,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+            "output_config": output_config,
+        }
+        try:
+            if self.fallbacks:
+                # If the model declines a request, the API re-runs it on a fallback model in the same call.
+                response = self.client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **request)
+            else:
+                response = self.client.messages.create(**request)
+        except anthropic.AuthenticationError as exc:
+            raise GenerationError("The Claude API rejected the credentials. Check ANTHROPIC_API_KEY.") from exc
+        except anthropic.RateLimitError as exc:
+            raise GenerationError("The Claude API rate limit was reached. Try again in a moment.") from exc
+        except anthropic.APIStatusError as exc:
+            raise GenerationError(f"The Claude API returned an error ({exc.status_code}): {exc.message}") from exc
+        except anthropic.APIConnectionError as exc:
+            raise GenerationError("Could not reach the Claude API. Check the network connection.") from exc
+        except TypeError as exc:
+            # Raised by the SDK when no credentials can be resolved at request time.
+            raise GenerationError(f"The Claude client is not configured: {exc}") from exc
+
+        self.usage["requests"] += 1
+        self.usage["input_tokens"] += getattr(response.usage, "input_tokens", 0) or 0
+        self.usage["output_tokens"] += getattr(response.usage, "output_tokens", 0) or 0
+
+        if response.stop_reason == "refusal":
+            raise GenerationError("The model declined to respond to this request.")
+        if response.stop_reason == "max_tokens":
+            raise GenerationError("The model's response was cut off before it finished.")
+        text = next((block.text for block in response.content if block.type == "text"), "")
+        if not text.strip():
+            raise GenerationError("The model returned an empty response.")
+        return text
+
+
+def build_generator(settings, dialect: str, data_range: tuple[str, str]) -> ClaudeGenerator:
+    return ClaudeGenerator(
+        model=settings.model,
+        effort=settings.effort,
+        fallbacks=settings.fallbacks,
+        dialect=dialect,
+        data_range=data_range,
+    )

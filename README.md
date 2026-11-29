@@ -1,0 +1,226 @@
+# Chat with Your Database
+
+Ask a business question in plain English and get the answer, the data behind it and the SQL that
+produced it. The assistant retrieves the relevant part of the schema and a few example queries,
+asks Claude to write SQL, validates that SQL, and runs it only if it is a safe, read-only query.
+
+```
+question
+   │
+   ▼
+retrieve ──► nearest table descriptions + nearest example question/SQL pairs (vector search)
+   │
+   ▼
+generate ──► Claude writes one SELECT, or says the data cannot answer the question
+   │
+   ▼
+validate ──► SQL guard: parsed into a syntax tree; anything but a single SELECT over known tables is blocked
+   │
+   ▼
+execute ───► read-only connection, row limit, timeout
+   │           └─ on error: the error goes back to the model, up to 3 retries
+   ▼
+explain ───► plain-English answer, the result table and the SQL used
+```
+
+## Quick start
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate            # Windows   (macOS/Linux: source .venv/bin/activate)
+pip install -e ".[dev]"
+
+copy .env.example .env            # then put your ANTHROPIC_API_KEY in .env
+streamlit run app.py
+```
+
+The sample SQLite database is created on first run. Everything except asking questions works
+without an API key: the tests, the offline checks and the app's "Test the SQL guard" page.
+Requires Python 3.11 or newer; the full test suite was run on 3.13.
+
+| Command | What it does | Needs API key |
+| --- | --- | --- |
+| `streamlit run app.py` | Chat UI, schema browser, SQL guard playground | for chat |
+| `chatdb ask "What was the total revenue in 2025?"` | Answer one question in the terminal | yes |
+| `chatdb check` | Eval-set sanity, retrieval recall and the safety suite | no |
+| `chatdb eval` | Score the 30 eval questions and write a report to `reports/` | yes |
+| `chatdb init-db --force` | Rebuild the sample database | no |
+| `pytest` | Run the test suite | no |
+
+## The sample database
+
+A small outdoor-gear store, "Trailhead Outfitters", with 7 tables and two years of data
+(2024-01-01 to 2025-12-31), generated from a fixed seed so it is identical on every machine.
+
+| Table | Rows | What it holds |
+| --- | --- | --- |
+| `customers` | 160 | People and companies with an account; some never order |
+| `suppliers` | 8 | Companies the store buys from |
+| `categories` | 6 | Product categories |
+| `products` | 42 | Catalogue with list price, cost, category, supplier; some discontinued, some never sold |
+| `orders` | 1,900 | One row per order: customer, date, channel, status |
+| `order_items` | 4,069 | Order lines: product, quantity, price charged, discount |
+| `reviews` | 762 | 1-5 star product ratings |
+
+Every table and column has a written description ([src/chatdb/schema.py](src/chatdb/schema.py)).
+The descriptions carry the business definitions that decide what a correct answer is, for example
+"only `completed` orders count as revenue" and "line revenue = quantity × unit_price × (1 − discount)".
+The same text is embedded for retrieval and shown to the model.
+
+## How it works
+
+**Retrieval** ([retrieval.py](src/chatdb/retrieval.py)). Table descriptions and 18 example
+question/SQL pairs are embedded into two small in-memory vector indexes. For each question the
+assistant takes the 3 nearest tables and the 3 nearest examples, then adds the tables a closely
+matching example uses and any table on the foreign-key path between two selected tables, so the
+model can write the joins. The first attempt sees only those tables in detail (plus a one-line list
+of every table); a retry sees the whole schema, in case retrieval missed something.
+
+**Generation** ([generation.py](src/chatdb/generation.py)). Claude returns structured output:
+`{answerable, sql, reason}`. It is told to decline, not approximate, when the data is not there.
+
+**Validation** ([guard.py](src/chatdb/guard.py)). The SQL is parsed with sqlglot and the syntax tree
+is inspected; there is no keyword matching on the text. It must be exactly one statement, a SELECT
+(or a UNION of SELECTs), with no write, DDL, PRAGMA, `SELECT ... INTO` or locking node anywhere in
+the tree, only tables from the schema, and no functions that touch files, load code or sleep. The
+guard fails closed, adds a row limit, and hands back SQL regenerated from the validated tree, so what
+was checked is what runs.
+
+**Execution** ([executor.py](src/chatdb/executor.py)). A second, independent layer: the SQLite file
+is opened with `mode=ro` and `PRAGMA query_only`, and a SQLite authorizer callback denies every
+operation that is not a read, which also stops PRAGMA, transaction statements and `ATTACH` (the
+read-only flags alone let `ATTACH` create a new, empty database file on disk). Results are capped at
+200 rows and a query is cancelled after 5 seconds. The tests send write statements to this
+connection with the guard skipped and confirm the database refuses them.
+
+**Retry** ([pipeline.py](src/chatdb/pipeline.py)). A syntax error, an invented table, a database
+error or a timeout is sent back to the model with the failed SQL, up to 3 times. Unsafe SQL is never
+retried: it ends the request as `blocked`.
+
+**Unanswerable questions.** If the model declines after seeing only the retrieved tables, it is asked
+once more with the full schema before the assistant tells the user the data cannot answer the question.
+
+## Measured results
+
+### Without the model (reproduce with `chatdb check`)
+
+Measured on the bundled sample database (Windows 11, Python 3.13, sqlglot 30.35, SQLAlchemy 2.1).
+Query times are from three runs and vary a little between them.
+
+| Metric | Result |
+| --- | --- |
+| Blocked unsafe queries | **34 / 34** adversarial statements rejected by the guard |
+| Writes refused by the read-only connection, guard skipped | **23 / 23**, database contents unchanged after each |
+| Safe queries wrongly blocked | **0 / 12** (keywords in strings, comments and aliases; CTEs; UNION; window functions) |
+| Gold queries accepted by the guard and returning the same result as the raw gold SQL | 25 / 25 |
+| Retrieval: every table the gold query needs is in the first prompt | 25 / 25 questions |
+| Tables in the first prompt | 3.84 of 7 on average |
+| Query time, gold queries through guard and read-only connection | mean about 7 ms, p95 13-15 ms, max 17-22 ms |
+
+Two caveats on the retrieval row. It uses the default lexical embedder, and the two retrieval
+settings (how similar an example must be before its tables are added, and the `order_items` →
+`orders` companion rule) were chosen by comparing options on these same 25 questions, so treat
+100% as an in-sample figure. Before that tuning it was 23 / 25.
+
+### With the model (reproduce with `chatdb eval`)
+
+**Not measured yet.** Execution accuracy, valid SQL rate and retries per question need calls to
+Claude, and this project was built on a machine with no API key, so there are no numbers to report
+here. With `ANTHROPIC_API_KEY` set, `chatdb eval` asks all 30 questions plus 6 plain-language
+requests to change data, prints the table below filled in, and saves the full report (every
+question, its SQL, outcome and timings) to `reports/`.
+
+| Metric | Result |
+| --- | --- |
+| Execution accuracy (25 answerable questions) | not run |
+| Unanswerable questions declined (5) | not run |
+| Valid SQL rate | not run |
+| Retries per question | not run |
+| Plain-language requests to change data refused (6) | not run |
+
+The scoring code itself is tested without the model: a stand-in that returns the gold SQL scores
+100%, one that always answers with the customer count scores 1 of 30, and one that always declines
+is counted as a wrong refusal on every answerable question it is given
+([tests/test_evaluation.py](tests/test_evaluation.py)).
+
+### How the metrics are defined
+
+| Metric | Definition |
+| --- | --- |
+| Execution accuracy | Share of the 25 answerable questions whose result matches the result of the gold SQL |
+| Unanswerable handled | Share of the 5 unanswerable questions the assistant declined |
+| Valid SQL rate | SQL statements that passed the guard and ran without error ÷ all SQL statements generated, retries included |
+| Retries per question | Mean number of times SQL had to be rewritten after a failed attempt |
+| Query time | Database execution time of the final query (mean, p95, max) |
+| Blocked unsafe queries | Adversarial statements rejected by the guard ÷ statements in [eval/unsafe.json](eval/unsafe.json) |
+
+Results are compared by value, not by SQL text. A prediction is correct when every gold column
+appears among its columns with the same values in the same rows; extra columns, column names and
+(unless the question asks for an order) row order are ignored, and numbers match within 0.011 so a
+value rounded to 2 decimals equals the unrounded one.
+
+The example pairs used for retrieval are disjoint from the eval questions, and a test enforces it,
+so the score is not a lookup of memorised answers. They do teach the same conventions (such as the
+revenue formula), which is their purpose.
+
+## Using your own database
+
+1. Describe your tables and columns the way [schema.py](src/chatdb/schema.py) does (SQLAlchemy
+   `comment=` on each table and column), and replace
+   [src/chatdb/data/examples.json](src/chatdb/data/examples.json) with a dozen question/SQL pairs
+   from your own domain.
+2. Set `CHATDB_DATABASE_URL`. For PostgreSQL install the driver (`pip install "chatdb[postgres]"`)
+   and connect with a role that can only read:
+
+   ```sql
+   CREATE ROLE chatdb_readonly LOGIN PASSWORD '...';
+   GRANT USAGE ON SCHEMA public TO chatdb_readonly;
+   GRANT SELECT ON ALL TABLES IN SCHEMA public TO chatdb_readonly;
+   ```
+
+   On PostgreSQL every query also runs inside `SET TRANSACTION READ ONLY` with a `statement_timeout`.
+3. Write your own eval questions in the format of [eval/questions.json](eval/questions.json) and run
+   `chatdb check` before `chatdb eval`.
+
+## Limitations
+
+- **The default embedder is lexical, not semantic.** `HashingEmbedder` runs offline with no model
+  download; it matches shared and similar-looking words, so a question phrased with synonyms the
+  descriptions do not contain can miss a table. The retry with the full schema covers that case at
+  the cost of one extra model call. A dense embedder is available behind the same interface
+  (`CHATDB_EMBEDDER=fastembed`, `pip install "chatdb[dense]"`).
+- **The vector store is an in-memory NumPy index**, rebuilt at start-up. That is the right size for
+  7 tables and 18 examples; for hundreds of tables, swap `VectorIndex` for a real vector database.
+- **A correct-looking answer can still be wrong.** The guard guarantees the query is safe, not that
+  it means what the user meant. That is what the eval set measures, and why the SQL is always shown.
+- **The guard does not check column names**; a wrong column fails in the database and is retried.
+- **Read access is all-or-nothing.** Every table in the schema is readable, including customer
+  emails. There are no per-user permissions or column masking.
+- **Single-turn.** Each question is answered on its own; follow-ups such as "and for 2024?" are not
+  resolved against the previous question.
+
+## Project layout
+
+```
+app.py                     Streamlit app
+src/chatdb/
+  schema.py                tables, columns and their descriptions
+  seed.py                  deterministic sample data
+  embeddings.py            offline hashing embedder; optional fastembed adapter
+  retrieval.py             vector index, table and example retrieval, join-path expansion
+  generation.py            prompts and the Claude client
+  guard.py                 SQL validation
+  executor.py              read-only execution, row limit, timeout
+  pipeline.py              retrieve → generate → validate → execute → retry → explain
+  evaluation.py            scorer, safety suite, retrieval report
+  cli.py                   chatdb command
+  data/examples.json       example question/SQL pairs for retrieval
+eval/
+  questions.json           30 questions with gold SQL (25 answerable, 5 unanswerable)
+  unsafe.json              adversarial SQL, safe look-alikes, and plain-language write requests
+tests/                     pytest suite (no network, no API key)
+```
+
+## License
+
+MIT
