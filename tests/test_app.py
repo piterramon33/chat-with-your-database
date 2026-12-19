@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas  # noqa: F401  imported here so the first timed app run does not pay for a cold import
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
@@ -29,7 +30,9 @@ def app(monkeypatch, db_path):
     monkeypatch.delenv("CHATDB_DATABASE_URL", raising=False)
     monkeypatch.delenv("CHATDB_TRACE", raising=False)
     st.cache_resource.clear()
-    yield lambda: AppTest.from_file(APP, default_timeout=60)
+    # Each run builds the retrieval index from scratch; on a heavily loaded machine one run took
+    # about 100 s. The limit is only there to catch a real hang.
+    yield lambda: AppTest.from_file(APP, default_timeout=300)
     st.cache_resource.clear()
 
 
