@@ -10,13 +10,14 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "piterramon33" }]
-keywords = ["text-to-sql", "rag", "sqlglot", "sqlalchemy", "streamlit", "claude"]
+keywords = ["text-to-sql", "rag", "sqlglot", "sqlalchemy", "streamlit", "claude", "gemini"]
 dependencies = [
     "sqlalchemy>=2.0",
     "sqlglot>=26.0",
     "numpy>=1.26",
     "pydantic>=2.7",
     "anthropic>=1.0",
+    "openai>=1.60",
     "streamlit>=1.40",
     "pandas>=2.0",
 ]

@@ -2,7 +2,8 @@
 
 Ask a business question in plain English and get the answer, the data behind it and the SQL that
 produced it. The assistant retrieves the relevant part of the schema and a few example queries,
-asks Claude to write SQL, validates that SQL, and runs it only if it is a safe, read-only query.
+asks a language model (Claude, Gemini or any OpenAI-compatible service) to write SQL, validates that
+SQL, and runs it only if it is a safe, read-only query.
 
 ```
 question
@@ -11,7 +12,7 @@ question
 retrieve ──► nearest table descriptions + nearest example question/SQL pairs (vector search)
    │
    ▼
-generate ──► Claude writes one SELECT, or says the data cannot answer the question
+generate ──► the model writes one SELECT, or says the data cannot answer the question
    │
    ▼
 validate ──► SQL guard: parsed into a syntax tree; anything but a single SELECT over known tables is blocked
@@ -30,13 +31,27 @@ python -m venv .venv
 .venv\Scripts\activate            # Windows   (macOS/Linux: source .venv/bin/activate)
 pip install -e ".[dev]"
 
-copy .env.example .env            # then put your ANTHROPIC_API_KEY in .env
+copy .env.example .env            # then put your GEMINI_API_KEY or ANTHROPIC_API_KEY in .env
 streamlit run app.py
 ```
 
 The sample SQLite database is created on first run. Everything except asking questions works
 without an API key: the tests, the offline checks and the app's "Test the SQL guard" page.
 Requires Python 3.11 or newer; the full test suite was run on 3.13.
+
+### Choosing the model
+
+| `CHATDB_PROVIDER` | Key | Default model |
+| --- | --- | --- |
+| `claude` | `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
+| `gemini` | `GEMINI_API_KEY` (from Google AI Studio) | `gemini-3.5-flash-lite` |
+| `openai` | `OPENAI_API_KEY` | none: set `CHATDB_MODEL`, and `CHATDB_BASE_URL` for other compatible services |
+
+The default, `auto`, uses Gemini when `GEMINI_API_KEY` is set and Claude otherwise. `CHATDB_MODEL`
+overrides the model. Every provider gets the same prompts and the same output schema, so their eval
+scores can be compared.
+
+### Commands
 
 | Command | What it does | Needs API key |
 | --- | --- | --- |
@@ -79,7 +94,7 @@ companion (`order_items` always travels with `orders`, because only the order he
 sale counts). The first attempt sees only those tables in detail, plus a one-line list of every
 table; a retry sees the whole schema, in case retrieval missed something.
 
-**Generation** ([generation.py](src/chatdb/generation.py)). Claude returns structured output:
+**Generation** ([generation.py](src/chatdb/generation.py)). The model returns structured output:
 `{answerable, sql, reason}`. It is told to decline, not approximate, when the data is not there.
 
 **Validation** ([guard.py](src/chatdb/guard.py)). The SQL is parsed with sqlglot and the syntax tree
@@ -127,14 +142,15 @@ settings (how similar an example must be before its tables are added, and the `o
 
 ### With the model (reproduce with `chatdb eval`)
 
-**Not measured yet, and the live model call has never been run.** This project was built on a
-machine with no API key. Execution accuracy, valid SQL rate and retries per question need calls to
-Claude, so there are no numbers to report here. The code that calls Claude is covered only by tests
-against a fake client and a check that the installed SDK accepts the parameters it sends
+**Not measured yet, and no live model call has ever been run.** This project was built on a machine
+with no API key. Execution accuracy, valid SQL rate and retries per question need a real model, so
+there are no numbers to report here. The code that calls Claude and Gemini is covered only by tests
+against fake clients and a check that the installed SDKs accept the parameters it sends
 ([tests/test_generation.py](tests/test_generation.py)); expect to fix something on the first real
-run. With `ANTHROPIC_API_KEY` set, `chatdb eval` asks all 30 questions plus 6 plain-language
+run. With a key set, `chatdb eval` asks all 30 questions plus 6 plain-language
 requests to change data, prints the table below filled in, and saves the full report (every
-question, its SQL, outcome and timings) to `reports/`.
+question, its SQL, outcome and timings) to `reports/`. On a free tier, `chatdb eval --pause 10` waits
+between questions to stay under the per-minute limit.
 
 | Metric | Result |
 | --- | --- |
@@ -217,7 +233,7 @@ src/chatdb/
   seed.py                  deterministic sample data
   embeddings.py            offline hashing embedder; optional fastembed adapter
   retrieval.py             vector index, table and example retrieval, join-path expansion
-  generation.py            prompts and the Claude client
+  generation.py            prompts and the model clients (Claude, OpenAI-compatible)
   guard.py                 SQL validation
   executor.py              read-only execution, row limit, timeout
   pipeline.py              retrieve → generate → validate → execute → retry → explain

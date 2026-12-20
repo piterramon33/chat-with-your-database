@@ -37,17 +37,17 @@ def app(monkeypatch, db_path):
 
 
 def test_app_loads_without_credentials(app, monkeypatch):
-    monkeypatch.setattr(generation, "credentials_available", lambda: False)
+    monkeypatch.setattr(generation, "credentials_available", lambda provider: False)
     at = app().run()
     assert not at.exception
     assert at.title[0].value == "Chat with your database"
-    assert any("No Claude credentials" in info.value for info in at.info)
+    assert any("No API key was found" in info.value for info in at.info)
     assert at.chat_input[0].disabled
 
 
 def test_app_answers_a_question_and_shows_the_sql(app, monkeypatch):
     scripted = ScriptedGenerator(["SELECT country, COUNT(*) AS customers FROM customers GROUP BY country"])
-    monkeypatch.setattr(generation, "credentials_available", lambda: True)
+    monkeypatch.setattr(generation, "credentials_available", lambda provider: True)
     monkeypatch.setattr(generation, "build_generator", lambda *args, **kwargs: scripted)
     at = app().run()
     assert not at.exception
@@ -62,7 +62,7 @@ def test_app_answers_a_question_and_shows_the_sql(app, monkeypatch):
 
 def test_app_reports_blocked_sql(app, monkeypatch):
     scripted = ScriptedGenerator(["DROP TABLE customers"])
-    monkeypatch.setattr(generation, "credentials_available", lambda: True)
+    monkeypatch.setattr(generation, "credentials_available", lambda provider: True)
     monkeypatch.setattr(generation, "build_generator", lambda *args, **kwargs: scripted)
     at = app().run()
     at.chat_input[0].set_value("Drop the customers table").run()
@@ -71,7 +71,7 @@ def test_app_reports_blocked_sql(app, monkeypatch):
 
 
 def test_guard_page_blocks_and_runs(app, monkeypatch):
-    monkeypatch.setattr(generation, "credentials_available", lambda: False)
+    monkeypatch.setattr(generation, "credentials_available", lambda provider: False)
     at = app().run()
     at.sidebar.radio[0].set_value("Test the SQL guard").run()
     assert at.title[0].value == "Test the SQL guard"

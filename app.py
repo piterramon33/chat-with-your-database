@@ -28,7 +28,7 @@ def load():
     settings = Settings.from_env()
     components = build_components(settings)
     generator = None
-    if credentials_available():
+    if credentials_available(settings.provider):
         generator = build_generator(settings, components.executor.sqlglot_dialect, components.data_range)
     return settings, components, build_pipeline(settings, generator, components)
 
@@ -92,7 +92,7 @@ def page_chat(pipeline, settings) -> None:
     ready = pipeline.generator is not None
     if not ready:
         st.info(
-            "No Claude credentials were found, so questions cannot be answered yet. Set `ANTHROPIC_API_KEY` "
+            "No API key was found, so questions cannot be answered yet. Set `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` "
             "in your environment, or in a `.env` file next to `pyproject.toml`, and restart the app. "
             "The schema browser and the SQL guard page work without it."
         )

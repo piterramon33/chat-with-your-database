@@ -39,6 +39,29 @@ def _float(name: str, default: float) -> float:
         return default
 
 
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+# Providers reached through an OpenAI-style endpoint, and the variable that holds each one's key.
+API_KEY_VARIABLES = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY"}
+# "openai" also covers any compatible service, so it has no default model: CHATDB_MODEL must name one.
+DEFAULT_MODELS = {"claude": "claude-opus-5-5", "gemini": "gemini-3.5-flash-lite", "openai": ""}
+DEFAULT_EFFORTS = {"claude": "medium", "gemini": "medium", "openai": ""}
+DEFAULT_BASE_URLS = {"claude": "", "gemini": GEMINI_BASE_URL, "openai": ""}
+
+
+def resolve_provider(choice: str) -> str:
+    """Turn ``auto`` into a provider: Gemini when its key is set, otherwise Claude.
+
+    ``openai`` is never picked automatically, because it has no default model.
+    """
+    choice = (choice or "auto").strip().lower()
+    if choice == "auto":
+        return "gemini" if os.environ.get(API_KEY_VARIABLES["gemini"]) else "claude"
+    if choice not in DEFAULT_MODELS:
+        raise ValueError(f"Unknown CHATDB_PROVIDER {choice!r}. Use auto, claude, gemini or openai.")
+    return choice
+
+
 @dataclass(frozen=True)
 class Settings:
     # Database. Empty means the bundled SQLite sample at data/store.db.
@@ -53,10 +76,12 @@ class Settings:
     top_k_examples: int = 3
     embedder: str = "hashing"  # hashing | fastembed
     embedding_model: str = "BAAI/bge-small-en-v1.5"
-    # Claude.
-    model: str = "claude-opus-5-5"
-    effort: str = "medium"  # low | medium | high | xhigh | max
-    fallbacks: bool = True  # re-run a declined request on a fallback model
+    # Language model.
+    provider: str = "claude"  # claude | gemini | openai (any OpenAI-style endpoint)
+    model: str = DEFAULT_MODELS["claude"]
+    effort: str = "medium"  # low | medium | high | xhigh | max; empty sends no effort setting
+    base_url: str = ""  # endpoint for gemini and openai
+    fallbacks: bool = True  # Claude only: re-run a declined request on a fallback model
     # Optional JSONL trace of every question.
     trace_path: str = ""
 
@@ -64,6 +89,10 @@ class Settings:
     def from_env(cls) -> "Settings":
         load_dotenv()
         env = os.environ
+        provider = resolve_provider(env.get("CHATDB_PROVIDER", ""))
+        model = env.get("CHATDB_MODEL") or DEFAULT_MODELS[provider]
+        if not model:
+            raise ValueError("Set CHATDB_MODEL to the model to use with CHATDB_PROVIDER=openai.")
         return cls(
             database_url=env.get("CHATDB_DATABASE_URL", ""),
             max_rows=_int("CHATDB_MAX_ROWS", cls.max_rows),
@@ -73,8 +102,10 @@ class Settings:
             top_k_examples=_int("CHATDB_TOP_K_EXAMPLES", cls.top_k_examples),
             embedder=env.get("CHATDB_EMBEDDER", cls.embedder),
             embedding_model=env.get("CHATDB_EMBEDDING_MODEL", cls.embedding_model),
-            model=env.get("CHATDB_MODEL", cls.model),
-            effort=env.get("CHATDB_EFFORT", cls.effort),
+            provider=provider,
+            model=model,
+            effort=env.get("CHATDB_EFFORT") or DEFAULT_EFFORTS[provider],
+            base_url=env.get("CHATDB_BASE_URL") or DEFAULT_BASE_URLS[provider],
             fallbacks=env.get("CHATDB_FALLBACKS", "on").lower() not in ("off", "0", "false", "no"),
             trace_path=env.get("CHATDB_TRACE", ""),
         )

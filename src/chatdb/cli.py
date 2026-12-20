@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from dataclasses import asdict
 
 from .config import DEFAULT_DB_PATH, Settings
@@ -31,8 +32,8 @@ from .pipeline import ANSWERED, build_components, build_pipeline
 from .seed import build_sqlite
 
 NO_CREDENTIALS = (
-    "No Claude credentials found. Set ANTHROPIC_API_KEY (in the environment or in a .env file next to "
-    "pyproject.toml) and run the command again."
+    "No API key found. Set GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY (in the environment or in a "
+    ".env file next to pyproject.toml) and run the command again."
 )
 
 
@@ -60,7 +61,7 @@ def cmd_init_db(args: argparse.Namespace) -> int:
 
 def cmd_ask(args: argparse.Namespace) -> int:
     settings = Settings.from_env()
-    if not credentials_available():
+    if not credentials_available(settings.provider):
         print(NO_CREDENTIALS, file=sys.stderr)
         return 2
     components = build_components(settings)
@@ -137,7 +138,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def cmd_eval(args: argparse.Namespace) -> int:
     settings = Settings.from_env()
-    if not credentials_available():
+    if not credentials_available(settings.provider):
         print(NO_CREDENTIALS, file=sys.stderr)
         return 2
     components = build_components(settings)
@@ -157,6 +158,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
     pipeline = build_pipeline(settings, generator, components)
 
     def show(result) -> None:
+        if args.pause and result.id != questions[-1].id:
+            time.sleep(args.pause)
         mark = "ok  " if result.correct else "MISS"
         print(f"  {mark} {result.id} [{result.outcome}, {result.retries} retries, {result.total_ms / 1000:.1f}s] {result.question}")
 
@@ -202,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--unsafe", default=None, help="path to the safety cases JSON")
     p.add_argument("--ids", default="", help="comma-separated question ids to run, e.g. q01,q07")
     p.add_argument("--limit", type=int, default=0, help="only run the first N questions")
+    p.add_argument("--pause", type=float, default=0, help="seconds to wait between questions, for free-tier rate limits")
     p.add_argument("--skip-prompts", action="store_true", help="skip the plain-language unsafe requests")
     p.add_argument("--out", default="reports", help="directory for the report files")
     p.set_defaults(func=cmd_eval)

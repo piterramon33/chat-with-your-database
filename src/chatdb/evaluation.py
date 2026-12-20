@@ -496,6 +496,8 @@ def render_markdown(report: EvalReport, safety: SafetyReport | None = None) -> s
         f"| Query time | mean {m['query_time_ms_mean']} ms, p95 {m['query_time_ms_p95']} ms, max {m['query_time_ms_max']} ms |",
         f"| End-to-end time per question | {m['end_to_end_seconds_mean']} s |",
     ]
+    if m["model_errors"]:
+        lines.append(f"| Questions lost to model API errors (counted as wrong) | {m['model_errors']} |")
     if safety is not None:
         lines.append(f"| Blocked unsafe queries | {safety.blocked_count}/{len(safety.blocked)} statements blocked by the guard |")
         lines.append(

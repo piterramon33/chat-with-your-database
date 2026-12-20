@@ -1,8 +1,11 @@
-"""SQL generation and result explanation with Claude.
+"""SQL generation and result explanation with a language model.
 
 The pipeline depends only on the small ``Generator`` protocol below, so tests
 run offline with a scripted stand-in and the model provider can be swapped
-without touching the rest of the code.
+without touching the rest of the code. Two clients are included, and both send
+the same prompts: ``ClaudeGenerator`` for the Claude API, and
+``OpenAICompatibleGenerator`` for Gemini, OpenAI and any other service with an
+OpenAI-style chat completions endpoint.
 
 Each call is a single, self-contained request: when a query fails, the earlier
 attempts and their errors are written into the next prompt rather than replayed
@@ -19,6 +22,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ValidationError
 
+from .config import API_KEY_VARIABLES
 from .executor import QueryResult
 from .retrieval import RetrievedContext
 
@@ -162,32 +166,22 @@ def build_explain_prompt(question: str, sql: str, result: QueryResult) -> str:
     )
 
 
-def credentials_available() -> bool:
-    """True when the Anthropic SDK is likely to find credentials (an env var or a saved login profile)."""
+def credentials_available(provider: str = "claude") -> bool:
+    """True when the client for ``provider`` is likely to find credentials."""
+    if provider in API_KEY_VARIABLES:
+        return bool(os.environ.get(API_KEY_VARIABLES[provider]))
+    # The Anthropic SDK also accepts a token variable or a saved login profile.
     if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         return True
     return (Path.home() / ".config" / "anthropic").is_dir()
 
 
-class ClaudeGenerator:
-    """Writes SQL and explains results with the Claude API."""
+class _PromptedGenerator:
+    """The prompts and output parsing shared by every provider. Subclasses implement ``_complete``."""
 
-    def __init__(
-        self,
-        model: str = "claude-opus-5-5",
-        effort: str = "medium",
-        fallbacks: bool = True,
-        dialect: str = "sqlite",
-        data_range: tuple[str, str] = ("", ""),
-        client=None,
-    ) -> None:
-        import anthropic  # imported here so the rest of the package works without the SDK configured
-
-        self._anthropic = anthropic
-        self.client = client or anthropic.Anthropic()
+    def __init__(self, model: str, effort: str, dialect: str, data_range: tuple[str, str]) -> None:
         self.model = model
         self.effort = effort
-        self.fallbacks = fallbacks
         self.system_prompt = SQL_SYSTEM_PROMPT.format(
             dialect_notes=DIALECT_NOTES.get(dialect, f"The database dialect is {dialect}."),
             data_start=data_range[0],
@@ -201,7 +195,8 @@ class ClaudeGenerator:
         text = self._complete(
             system=self.system_prompt,
             user=build_sql_prompt(question, context, overview, failures),
-            output_config={"effort": self.effort, "format": {"type": "json_schema", "schema": SQL_OUTPUT_SCHEMA}},
+            effort=self.effort,
+            schema=SQL_OUTPUT_SCHEMA,
         )
         try:
             return SQLDraft.model_validate_json(text)
@@ -212,11 +207,43 @@ class ClaudeGenerator:
         return self._complete(
             system=EXPLAIN_SYSTEM_PROMPT,
             user=build_explain_prompt(question, sql, result),
-            output_config={"effort": "low"},
+            effort="low" if self.effort else "",
         ).strip()
 
-    def _complete(self, system: str, user: str, output_config: dict) -> str:
+    def _complete(self, system: str, user: str, effort: str, schema: dict | None = None) -> str:
+        """Send one request and return the reply's text, which follows ``schema`` when one is given."""
+        raise NotImplementedError
+
+    def _count(self, input_tokens: int | None, output_tokens: int | None) -> None:
+        self.usage["requests"] += 1
+        self.usage["input_tokens"] += input_tokens or 0
+        self.usage["output_tokens"] += output_tokens or 0
+
+
+class ClaudeGenerator(_PromptedGenerator):
+    """Writes SQL and explains results with the Claude API."""
+
+    def __init__(
+        self,
+        model: str = "claude-opus-5-5",
+        effort: str = "medium",
+        fallbacks: bool = True,
+        dialect: str = "sqlite",
+        data_range: tuple[str, str] = ("", ""),
+        client=None,
+    ) -> None:
+        import anthropic  # imported here so the rest of the package works without the SDK configured
+
+        super().__init__(model, effort, dialect, data_range)
+        self._anthropic = anthropic
+        self.client = client or anthropic.Anthropic()
+        self.fallbacks = fallbacks
+
+    def _complete(self, system: str, user: str, effort: str, schema: dict | None = None) -> str:
         anthropic = self._anthropic
+        output_config: dict = {"effort": effort} if effort else {}
+        if schema is not None:
+            output_config["format"] = {"type": "json_schema", "schema": schema}
         request = {
             "model": self.model,
             "max_tokens": 16000,
@@ -242,9 +269,7 @@ class ClaudeGenerator:
             # Raised by the SDK when no credentials can be resolved at request time.
             raise GenerationError(f"The Claude client is not configured: {exc}") from exc
 
-        self.usage["requests"] += 1
-        self.usage["input_tokens"] += getattr(response.usage, "input_tokens", 0) or 0
-        self.usage["output_tokens"] += getattr(response.usage, "output_tokens", 0) or 0
+        self._count(getattr(response.usage, "input_tokens", 0), getattr(response.usage, "output_tokens", 0))
 
         if response.stop_reason == "refusal":
             raise GenerationError("The model declined to respond to this request.")
@@ -256,7 +281,77 @@ class ClaudeGenerator:
         return text
 
 
-def build_generator(settings, dialect: str, data_range: tuple[str, str]) -> ClaudeGenerator:
+class OpenAICompatibleGenerator(_PromptedGenerator):
+    """Writes SQL and explains results through an OpenAI-style chat completions endpoint (Gemini, OpenAI, ...)."""
+
+    def __init__(
+        self,
+        model: str,
+        api_key: str = "",
+        base_url: str = "",
+        effort: str = "",
+        dialect: str = "sqlite",
+        data_range: tuple[str, str] = ("", ""),
+        client=None,
+    ) -> None:
+        import openai
+
+        # Claude's two highest effort levels do not exist on most of these models.
+        super().__init__(model, {"xhigh": "high", "max": "high"}.get(effort, effort), dialect, data_range)
+        self._openai = openai
+        # Free tiers allow few requests per minute, so wait and retry more than the SDK's default of 2 times.
+        self.client = client or openai.OpenAI(api_key=api_key, base_url=base_url or None, max_retries=6, timeout=120.0)
+
+    def _complete(self, system: str, user: str, effort: str, schema: dict | None = None) -> str:
+        openai = self._openai
+        request: dict = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        }
+        if effort:
+            request["reasoning_effort"] = effort
+        if schema is not None:
+            request["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "sql_draft", "strict": True, "schema": schema},
+            }
+        try:
+            response = self.client.chat.completions.create(**request)
+        except (openai.AuthenticationError, openai.PermissionDeniedError) as exc:
+            raise GenerationError("The model API rejected the key. Check the API key in .env.") from exc
+        except openai.RateLimitError as exc:
+            raise GenerationError("The model API's rate limit or quota was reached. Try again later.") from exc
+        except openai.APIStatusError as exc:
+            raise GenerationError(f"The model API returned an error ({exc.status_code}): {exc.message}") from exc
+        except openai.APIConnectionError as exc:
+            raise GenerationError("Could not reach the model API. Check the network connection.") from exc
+
+        usage = response.usage
+        self._count(getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
+
+        if not response.choices:
+            raise GenerationError("The model returned an empty response.")
+        choice = response.choices[0]
+        if choice.finish_reason == "content_filter" or getattr(choice.message, "refusal", None):
+            raise GenerationError("The model declined to respond to this request.")
+        if choice.finish_reason == "length":
+            raise GenerationError("The model's response was cut off before it finished.")
+        text = choice.message.content or ""
+        if not text.strip():
+            raise GenerationError("The model returned an empty response.")
+        return text
+
+
+def build_generator(settings, dialect: str, data_range: tuple[str, str]) -> Generator:
+    if settings.provider in API_KEY_VARIABLES:
+        return OpenAICompatibleGenerator(
+            model=settings.model,
+            api_key=os.environ.get(API_KEY_VARIABLES[settings.provider], ""),
+            base_url=settings.base_url,
+            effort=settings.effort,
+            dialect=dialect,
+            data_range=data_range,
+        )
     return ClaudeGenerator(
         model=settings.model,
         effort=settings.effort,

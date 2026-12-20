@@ -1,4 +1,4 @@
-"""The Claude client wrapper, exercised with a fake client (no network, no API key).
+"""The model client wrappers, exercised with fake clients (no network, no API key).
 
 These tests pin down what is sent to the API and how each kind of response is
 handled. They do not prove the live API accepts the request; only a real call does.
@@ -11,10 +11,21 @@ import json
 from types import SimpleNamespace
 
 import anthropic
+import httpx2  # the HTTP library both SDKs use
+import openai
 import pytest
 
-from chatdb import generation
-from chatdb.generation import FALLBACK_BETA, SQL_OUTPUT_SCHEMA, ClaudeGenerator, GenerationError, SQLDraft
+from chatdb import config, generation
+from chatdb.config import GEMINI_BASE_URL, Settings
+from chatdb.generation import (
+    FALLBACK_BETA,
+    SQL_OUTPUT_SCHEMA,
+    ClaudeGenerator,
+    GenerationError,
+    OpenAICompatibleGenerator,
+    SQLDraft,
+    build_generator,
+)
 
 
 def text_block(text: str):
@@ -160,3 +171,124 @@ def test_credentials_detection(monkeypatch, tmp_path):
     assert not generation.credentials_available()
     monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-real-key")
     assert generation.credentials_available()
+
+
+# ----------------------------------------------------------------- Gemini and other OpenAI-style endpoints
+
+
+def completion(text: str | None, finish_reason: str = "stop", refusal: str | None = None):
+    message = SimpleNamespace(content=text, refusal=refusal)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason=finish_reason)],
+        usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20),
+    )
+
+
+class FakeOpenAI:
+    def __init__(self, *replies) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        self.chat = SimpleNamespace(completions=FakeMessages(list(replies), self.calls, "chat.completions"))
+
+
+def make_gemini(client, effort: str = "medium") -> OpenAICompatibleGenerator:
+    return OpenAICompatibleGenerator(
+        model="gemini-3.5-flash-lite", effort=effort, data_range=("2024-01-01", "2025-12-31"), client=client
+    )
+
+
+REQUEST = httpx2.Request("POST", "https://example.invalid")
+
+
+def status_error(cls, status: int):
+    return cls("detail from the server", response=httpx2.Response(status, request=REQUEST), body=None)
+
+
+def test_installed_openai_sdk_accepts_the_parameters_we_send():
+    client = openai.OpenAI(api_key="not-a-real-key", base_url=GEMINI_BASE_URL)
+    parameters = inspect.signature(client.chat.completions.create).parameters
+    assert {"model", "messages", "response_format", "reasoning_effort"} <= set(parameters)
+
+
+def test_gemini_draft_request_shape(context):
+    client = FakeOpenAI(completion(DRAFT))
+    generator = make_gemini(client)
+    draft = generator.draft_sql("How many customers do we have?", context, "", [])
+    assert draft.answerable and draft.sql == "SELECT COUNT(*) FROM customers"
+    (_, request), = client.calls
+    assert request["model"] == "gemini-3.5-flash-lite" and request["reasoning_effort"] == "medium"
+    assert request["response_format"]["json_schema"]["schema"] == SQL_OUTPUT_SCHEMA
+    system, user = request["messages"]
+    # Same prompts as Claude, so scores from different providers are comparable.
+    assert system == {"role": "system", "content": make(FakeClient()).system_prompt}
+    assert user["role"] == "user" and "TABLE customers" in user["content"]
+    assert generator.usage == {"requests": 1, "input_tokens": 100, "output_tokens": 20}
+
+
+def test_gemini_explain_is_free_text_at_low_effort(components):
+    result = components.executor.run("SELECT COUNT(*) AS customers FROM customers")
+    client = FakeOpenAI(completion(" You have 160 customers. "))
+    assert make_gemini(client).explain("How many customers?", "SELECT 1", result) == "You have 160 customers."
+    (_, request), = client.calls
+    assert request["reasoning_effort"] == "low" and "response_format" not in request
+
+
+@pytest.mark.parametrize(("effort", "sent"), [("max", "high"), ("xhigh", "high"), ("low", "low"), ("", None)])
+def test_effort_is_translated_or_left_out(context, effort, sent):
+    client = FakeOpenAI(completion(DRAFT))
+    make_gemini(client, effort).draft_sql("How many customers?", context, "", [])
+    assert client.calls[0][1].get("reasoning_effort") == sent
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        (completion(None, finish_reason="content_filter"), "declined"),
+        (completion(None, refusal="I can't help with that."), "declined"),
+        (completion('{"answerable": true, "sq', finish_reason="length"), "cut off"),
+        (completion("Here is your SQL"), "does not match"),
+        (completion(None), "empty response"),
+        (SimpleNamespace(choices=[], usage=None), "empty response"),
+        (status_error(openai.AuthenticationError, 401), "rejected the key"),
+        (status_error(openai.RateLimitError, 429), "rate limit or quota"),
+        (status_error(openai.InternalServerError, 503), "503"),
+        (openai.APIConnectionError(request=REQUEST), "Could not reach"),
+    ],
+)
+def test_unusable_openai_responses_become_generation_errors(context, reply, expected):
+    with pytest.raises(GenerationError, match=expected):
+        make_gemini(FakeOpenAI(reply)).draft_sql("How many customers?", context, "", [])
+
+
+@pytest.fixture
+def clean_env(monkeypatch):
+    """No keys or chatdb settings from the machine or a local .env file."""
+    for name in list(config.os.environ):
+        if name.startswith("CHATDB_") or name in ("GEMINI_API_KEY", "OPENAI_API_KEY"):
+            monkeypatch.delenv(name)
+    monkeypatch.setattr(config, "load_dotenv", lambda: None)
+    return monkeypatch
+
+
+def test_provider_defaults_to_claude_and_switches_with_a_gemini_key(clean_env):
+    clean_env.setenv("OPENAI_API_KEY", "not-a-real-key")  # never picked automatically: it has no default model
+    assert Settings.from_env() == Settings()
+    clean_env.setenv("GEMINI_API_KEY", "not-a-real-key")
+    settings = Settings.from_env()
+    assert (settings.provider, settings.model, settings.base_url) == ("gemini", "gemini-3.5-flash-lite", GEMINI_BASE_URL)
+    assert generation.credentials_available("gemini")
+    assert isinstance(build_generator(settings, "sqlite", ("a", "b")), OpenAICompatibleGenerator)
+    clean_env.setenv("CHATDB_PROVIDER", "claude")
+    assert Settings.from_env().provider == "claude"
+
+
+def test_openai_provider_needs_a_model_and_unknown_providers_are_rejected(clean_env):
+    clean_env.setenv("CHATDB_PROVIDER", "openai")
+    with pytest.raises(ValueError, match="CHATDB_MODEL"):
+        Settings.from_env()
+    clean_env.setenv("CHATDB_MODEL", "some-model")
+    settings = Settings.from_env()
+    assert (settings.model, settings.effort, settings.base_url) == ("some-model", "", "")
+    assert not generation.credentials_available("openai")
+    clean_env.setenv("CHATDB_PROVIDER", "nonsense")
+    with pytest.raises(ValueError, match="nonsense"):
+        Settings.from_env()
