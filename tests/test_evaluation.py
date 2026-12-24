@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from chatdb.evaluation import (
+    QUESTIONS_PATH,
     harness_check,
     load_questions,
     load_safety_cases,
@@ -86,6 +87,15 @@ def test_eval_set_has_30_questions_with_unique_ids():
 
 def test_every_gold_query_is_usable(components):
     assert harness_check(components.guard, components.executor, QUESTIONS) == []
+
+
+def test_holdout_set_is_usable_and_unseen(components):
+    """The held-out questions are only for checking prompt changes, so nothing else may contain them."""
+    holdout = load_questions(QUESTIONS_PATH.parent / "holdout.json")
+    assert len(holdout) == 17 and sum(q.expected == "unanswerable" for q in holdout) == 3
+    assert harness_check(components.guard, components.executor, holdout) == []
+    seen = {normalise(q.question) for q in QUESTIONS} | {normalise(e.question) for e in load_examples()}
+    assert not [q.id for q in holdout if normalise(q.question) in seen]
 
 
 def test_examples_do_not_leak_eval_answers():

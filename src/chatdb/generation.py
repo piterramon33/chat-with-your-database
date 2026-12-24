@@ -53,6 +53,10 @@ How to answer:
 - Use only the tables and columns in the schema you are given. Their descriptions define the business \
 terms (for example what counts as revenue); follow those definitions.
 - Write a single SELECT statement. Common table expressions and window functions are fine.
+- Apply every filter the question implies (for example "completed orders only") in WHERE, so rows \
+that fail it are removed before anything is counted or summed. Use LEFT JOIN only when rows without \
+a match must still appear in the result, and then never filter the joined table in its ON clause \
+while aggregating its columns: rows that fail an ON condition are kept with NULLs, not removed.
 - Return the columns the question asks for, with clear aliases, and nothing extra. For a question \
 about named things (customers, products, categories), return their names, not only their ids.
 - Sort the result when the question implies a ranking or a time series. Add LIMIT only when the \

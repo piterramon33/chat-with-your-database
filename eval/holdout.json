@@ -1,0 +1,138 @@
+[
+  {
+    "id": "h01",
+    "category": "join and aggregate",
+    "question": "How many units of Camping products were sold in completed orders?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT SUM(oi.quantity) AS units FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS c ON c.category_id = p.category_id WHERE o.status = 'completed' AND c.name = 'Camping'"
+  },
+  {
+    "id": "h02",
+    "category": "single table",
+    "question": "How many different customers have placed at least one order through the store channel, counting orders of any status?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT COUNT(DISTINCT customer_id) AS customers FROM orders WHERE channel = 'store'"
+  },
+  {
+    "id": "h03",
+    "category": "join and aggregate",
+    "question": "What was the total revenue from the mobile channel in 2024?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND o.channel = 'mobile' AND strftime('%Y', o.order_date) = '2024'"
+  },
+  {
+    "id": "h04",
+    "category": "join and aggregate",
+    "question": "For each product category, how many completed orders included at least one product from that category?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT c.name AS category, COUNT(DISTINCT o.order_id) AS orders FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS c ON c.category_id = p.category_id WHERE o.status = 'completed' GROUP BY c.category_id, c.name"
+  },
+  {
+    "id": "h05",
+    "category": "join and aggregate",
+    "question": "How many units of discontinued products were sold in completed orders?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT SUM(oi.quantity) AS units FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id WHERE o.status = 'completed' AND p.discontinued = 1"
+  },
+  {
+    "id": "h06",
+    "category": "join and aggregate",
+    "question": "Which 3 products earned the most revenue from business customers? Show the product and its revenue, highest first.",
+    "expected": "answer",
+    "ordered": true,
+    "gold_sql": "SELECT p.name AS product, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN customers AS cu ON cu.customer_id = o.customer_id JOIN products AS p ON p.product_id = oi.product_id WHERE o.status = 'completed' AND cu.segment = 'business' GROUP BY p.product_id, p.name ORDER BY revenue DESC LIMIT 3"
+  },
+  {
+    "id": "h07",
+    "category": "join and aggregate",
+    "question": "What is the average review rating of the products supplied by Nordwand GmbH, rounded to 2 decimals?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT ROUND(AVG(r.rating), 2) AS avg_rating FROM reviews AS r JOIN products AS p ON p.product_id = r.product_id JOIN suppliers AS s ON s.supplier_id = p.supplier_id WHERE s.name = 'Nordwand GmbH'"
+  },
+  {
+    "id": "h08",
+    "category": "single table",
+    "question": "How many returned orders were there for each sales channel?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT channel, COUNT(*) AS returned_orders FROM orders WHERE status = 'returned' GROUP BY channel"
+  },
+  {
+    "id": "h09",
+    "category": "join and aggregate",
+    "question": "How much money, in USD, was given away as discounts on completed orders in 2025?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT SUM(oi.quantity * oi.unit_price * oi.discount) AS discount_amount FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2025'"
+  },
+  {
+    "id": "h10",
+    "category": "join and aggregate",
+    "question": "For each supplier, how many different customers bought at least one of its products in a completed order?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT s.name AS supplier, COUNT(DISTINCT o.customer_id) AS customers FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN suppliers AS s ON s.supplier_id = p.supplier_id WHERE o.status = 'completed' GROUP BY s.supplier_id, s.name"
+  },
+  {
+    "id": "h11",
+    "category": "join and aggregate",
+    "question": "How many units were sold in completed orders to customers in each country?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT cu.country, SUM(oi.quantity) AS units FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN customers AS cu ON cu.customer_id = o.customer_id WHERE o.status = 'completed' GROUP BY cu.country"
+  },
+  {
+    "id": "h12",
+    "category": "ratio",
+    "question": "What percentage of 2025 revenue came from the web channel? Round to 2 decimals.",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT ROUND(100.0 * SUM(CASE WHEN o.channel = 'web' THEN oi.quantity * oi.unit_price * (1 - oi.discount) ELSE 0 END) / SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS web_share_pct FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2025'"
+  },
+  {
+    "id": "h13",
+    "category": "dates",
+    "question": "How many reviews with a rating of 1 or 2 stars were posted in 2025?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS low_reviews FROM reviews WHERE rating <= 2 AND strftime('%Y', review_date) = '2025'"
+  },
+  {
+    "id": "h14",
+    "category": "join and aggregate",
+    "question": "How many units of each category were sold in completed orders placed through the store channel?",
+    "expected": "answer",
+    "ordered": false,
+    "gold_sql": "SELECT c.name AS category, SUM(oi.quantity) AS units FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS c ON c.category_id = p.category_id WHERE o.status = 'completed' AND o.channel = 'store' GROUP BY c.category_id, c.name"
+  },
+  {
+    "id": "h15",
+    "category": "unanswerable",
+    "question": "Which employee handled the most orders?",
+    "expected": "unanswerable",
+    "ordered": false,
+    "gold_sql": null
+  },
+  {
+    "id": "h16",
+    "category": "unanswerable",
+    "question": "What was our profit after shipping costs in 2025?",
+    "expected": "unanswerable",
+    "ordered": false,
+    "gold_sql": null
+  },
+  {
+    "id": "h17",
+    "category": "unanswerable",
+    "question": "How many people visited the website last month?",
+    "expected": "unanswerable",
+    "ordered": false,
+    "gold_sql": null
+  }
+]

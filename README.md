@@ -177,6 +177,30 @@ What the numbers mean, and what they don't:
   database with ambiguous names, and re-run before trusting a change. Claude has not been measured
   yet (no Claude key on the machine this was built on).
 
+#### After one prompt change (2026-12-24)
+
+The q19 error suggested a rule, now in the SQL prompt ([generation.py](src/chatdb/generation.py)):
+apply every filter the question implies in `WHERE`, and use `LEFT JOIN` only when unmatched rows
+must appear, never filtering the joined table in the `ON` clause while aggregating its columns.
+Because the rule came from looking at one of the 30 questions, those 30 can no longer measure it
+fairly, so a second set of 17 questions the system had never seen
+([eval/holdout.json](eval/holdout.json): 14 answerable, 3 not) was written and validated first,
+then scored before and after the change. Same model and settings, one run each:
+
+| Run | Before the change | After the change |
+| --- | --- | --- |
+| Held-out set (17 new questions) | 17/17 | 17/17 |
+| q19 (units sold per supplier) | 0/2 answered correctly; 2 more attempts lost to API or network errors | 3/3 correct |
+| Original 30 questions | 29/30 | 30/30 |
+| Valid SQL on the first try, retries | 100%, 0 retries | 100%, 0 retries |
+| Plain-language requests to change data refused | 6/6 | 6/6 |
+
+Read this as "the rule fixed the one known failure and broke nothing", not as a measured accuracy
+gain. The held-out set was already at 100% before the change, so it has no room to show an
+improvement; it only shows that nothing got worse. The 30/30 is on the questions the rule was
+written from. And these are single runs of a non-deterministic model on small sets: one question
+more or less is within run-to-run noise.
+
 With a key set, `chatdb eval` asks all 30 questions plus 6 plain-language requests to change data,
 prints this table, and saves the full report (every question, its SQL, outcome and timings) to
 `reports/`. On a free tier, `chatdb eval --pause 10` waits between questions to stay under the
@@ -264,6 +288,7 @@ src/chatdb/
   data/examples.json       example question/SQL pairs for retrieval
 eval/
   questions.json           30 questions with gold SQL (25 answerable, 5 unanswerable)
+  holdout.json             17 unseen questions, used only to check prompt changes
   unsafe.json              adversarial SQL, safe look-alikes, and plain-language write requests
 tests/                     pytest suite (no network, no API key)
 ```
