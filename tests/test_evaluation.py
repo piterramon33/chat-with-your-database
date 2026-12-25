@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from chatdb.evaluation import (
     QUESTIONS_PATH,
     harness_check,
@@ -89,13 +91,16 @@ def test_every_gold_query_is_usable(components):
     assert harness_check(components.guard, components.executor, QUESTIONS) == []
 
 
-def test_holdout_set_is_usable_and_unseen(components):
-    """The held-out questions are only for checking prompt changes, so nothing else may contain them."""
-    holdout = load_questions(QUESTIONS_PATH.parent / "holdout.json")
-    assert len(holdout) == 17 and sum(q.expected == "unanswerable" for q in holdout) == 3
-    assert harness_check(components.guard, components.executor, holdout) == []
+@pytest.mark.parametrize(("name", "size", "unanswerable"), [("holdout.json", 17, 3), ("hard.json", 18, 4)])
+def test_extra_question_sets_are_usable_and_unseen(components, name, size, unanswerable):
+    """The extra sets measure changes on questions nothing else contains, so they must not overlap."""
+    extra = load_questions(QUESTIONS_PATH.parent / name)
+    assert len(extra) == size and sum(q.expected == "unanswerable" for q in extra) == unanswerable
+    assert harness_check(components.guard, components.executor, extra) == []
+    others = [QUESTIONS_PATH.parent / f for f in ("holdout.json", "hard.json") if f != name]
     seen = {normalise(q.question) for q in QUESTIONS} | {normalise(e.question) for e in load_examples()}
-    assert not [q.id for q in holdout if normalise(q.question) in seen]
+    seen |= {normalise(q.question) for path in others for q in load_questions(path)}
+    assert not [q.id for q in extra if normalise(q.question) in seen]
 
 
 def test_examples_do_not_leak_eval_answers():

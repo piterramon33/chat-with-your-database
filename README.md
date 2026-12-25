@@ -201,6 +201,25 @@ improvement; it only shows that nothing got worse. The 30/30 is on the questions
 written from. And these are single runs of a non-deterministic model on small sets: one question
 more or less is within run-to-run noise.
 
+#### A harder set, and why it did not lower the score (2026-12-25)
+
+A third set of 18 unseen questions ([eval/hard.json](eval/hard.json)) was written to be harder:
+anti-joins ("bought Camping but never Footwear"), per-group winners and running totals with window
+functions, first-to-second-order gaps, year-over-year comparisons, ratios with a stated definition,
+a question whose correct answer is 0, and four unanswerable questions with a tempting near-miss
+column (asking for delivery time when only the warehouse ship date exists). Every gold answer was
+checked for ties and borderline values first.
+
+Gemini scored **18/18**, every query valid on the first try, and declined all four unanswerable
+questions, including the delivery-time trap. The generated SQL was checked by hand for the trickiest
+questions, and it is genuinely right, not let through by a lenient scorer.
+
+So on this sample database, harder SQL does not make the model fail. The schema is small and clean,
+every column is described, and each question states its definitions. What makes text-to-SQL fail in
+practice is ambiguity: unclear column names, business terms the question leaves undefined, and
+schemas with hundreds of tables. Measuring that needs a messier database, not more questions about
+this one.
+
 With a key set, `chatdb eval` asks all 30 questions plus 6 plain-language requests to change data,
 prints this table, and saves the full report (every question, its SQL, outcome and timings) to
 `reports/`. On a free tier, `chatdb eval --pause 10` waits between questions to stay under the
@@ -289,6 +308,7 @@ src/chatdb/
 eval/
   questions.json           30 questions with gold SQL (25 answerable, 5 unanswerable)
   holdout.json             17 unseen questions, used only to check prompt changes
+  hard.json                18 harder unseen questions (window functions, anti-joins, traps)
   unsafe.json              adversarial SQL, safe look-alikes, and plain-language write requests
 tests/                     pytest suite (no network, no API key)
 ```
