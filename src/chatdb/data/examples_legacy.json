@@ -1,0 +1,26 @@
+[
+  {
+    "question": "How many items are there in each item group?",
+    "sql": "SELECT g.grp_desc AS item_group, COUNT(*) AS items FROM itm_mst AS i JOIN prd_grp AS g ON g.grp_cd = i.grp_cd GROUP BY g.grp_cd, g.grp_desc ORDER BY items DESC"
+  },
+  {
+    "question": "What were net sales in March 2025?",
+    "sql": "SELECT ROUND(SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)), 2) AS net_sales FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250301 AND 20250331"
+  },
+  {
+    "question": "Which 3 vendors supply the most items?",
+    "sql": "SELECT v.vnd_nm AS vendor, COUNT(*) AS items FROM itm_mst AS i JOIN vnd_mst AS v ON v.vnd_no = i.vnd_no GROUP BY v.vnd_no, v.vnd_nm ORDER BY items DESC, v.vnd_nm LIMIT 3"
+  },
+  {
+    "question": "List the business customers whose accounts were created in 2025.",
+    "sql": "SELECT cust_nm, crt_dt FROM cust_mst WHERE seg_cd = 'B2B' AND del_flg = 'N' AND crt_dt BETWEEN 20250101 AND 20251231 ORDER BY crt_dt"
+  },
+  {
+    "question": "How many orders were cancelled in each month of 2025?",
+    "sql": "SELECT h.so_dt / 100 AS year_month, COUNT(*) AS cancelled_orders FROM so_hdr AS h JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'X' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250101 AND 20251231 GROUP BY h.so_dt / 100 ORDER BY year_month"
+  },
+  {
+    "question": "What is the average star rating of each vendor's items?",
+    "sql": "SELECT v.vnd_nm AS vendor, ROUND(AVG(r.stars), 2) AS avg_stars FROM itm_rvw AS r JOIN itm_mst AS i ON i.itm_no = r.itm_no JOIN vnd_mst AS v ON v.vnd_no = i.vnd_no GROUP BY v.vnd_no, v.vnd_nm ORDER BY avg_stars DESC"
+  }
+]

@@ -23,7 +23,8 @@ from pathlib import Path
 from typing import Any
 
 from . import schema as sample_schema
-from .config import DEFAULT_DB_PATH, Settings
+from .config import Settings
+from .datasets import get_dataset
 from .embeddings import build_embedder
 from .executor import QueryFailed, QueryResult, QueryTimeout, ReadOnlyExecutor
 from .generation import FailedAttempt, GenerationError, Generator
@@ -244,32 +245,35 @@ class Components:
     guard: SQLGuard
     executor: ReadOnlyExecutor
     data_range: tuple[str, str]
+    title: str = "Sample store data"
+    dialect_notes: str | None = None
 
 
 def build_components(settings: Settings) -> Components:
-    """Everything except the language model, for the bundled sample database (or CHATDB_DATABASE_URL)."""
+    """Everything except the language model, for the chosen sample database (or CHATDB_DATABASE_URL)."""
     if settings.database_url:
         executor = ReadOnlyExecutor.for_url(settings.database_url, settings.max_rows, settings.timeout_seconds)
     else:
-        from .seed import ensure_sqlite
-
-        ensure_sqlite(DEFAULT_DB_PATH)
-        executor = ReadOnlyExecutor.for_sqlite(DEFAULT_DB_PATH, settings.max_rows, settings.timeout_seconds)
+        dataset = get_dataset(settings.dataset)
+        if not dataset.db_path.exists():
+            dataset.build(dataset.db_path)
+        executor = ReadOnlyExecutor.for_sqlite(dataset.db_path, settings.max_rows, settings.timeout_seconds)
     return components_for(executor, settings)
 
 
 def components_for(executor: ReadOnlyExecutor, settings: Settings) -> Components:
-    tables = sample_schema.describe()
+    dataset = get_dataset(settings.dataset)
+    tables = sample_schema.describe(dataset.metadata)
     dialect = executor.sqlglot_dialect
     retriever = SchemaRetriever(
         tables,
-        load_examples(dialect=dialect),
+        load_examples(dataset.examples_path, dialect=dialect),
         embedder=build_embedder(settings.embedder, settings.embedding_model),
         top_k_tables=settings.top_k_tables,
         top_k_examples=settings.top_k_examples,
     )
     guard = SQLGuard(list(tables), dialect=dialect, max_rows=settings.max_rows)
-    return Components(tables, retriever, guard, executor, (sample_schema.DATA_START, sample_schema.DATA_END))
+    return Components(tables, retriever, guard, executor, dataset.data_range, dataset.title, dataset.dialect_notes)
 
 
 def build_pipeline(settings: Settings, generator: Generator | None, components: Components | None = None) -> Pipeline:

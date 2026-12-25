@@ -64,8 +64,9 @@ def resolve_provider(choice: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    # Database. Empty means the bundled SQLite sample at data/store.db.
+    # Database. Empty means the bundled SQLite sample named by dataset.
     database_url: str = ""
+    dataset: str = "store"  # store | legacy
     # Safety limits applied to every query.
     max_rows: int = 200
     timeout_seconds: float = 5.0
@@ -95,6 +96,7 @@ class Settings:
             raise ValueError("Set CHATDB_MODEL to the model to use with CHATDB_PROVIDER=openai.")
         return cls(
             database_url=env.get("CHATDB_DATABASE_URL", ""),
+            dataset=env.get("CHATDB_DATASET", cls.dataset),
             max_rows=_int("CHATDB_MAX_ROWS", cls.max_rows),
             timeout_seconds=_float("CHATDB_TIMEOUT_SECONDS", cls.timeout_seconds),
             max_retries=_int("CHATDB_MAX_RETRIES", cls.max_retries),

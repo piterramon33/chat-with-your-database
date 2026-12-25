@@ -183,11 +183,13 @@ def credentials_available(provider: str = "claude") -> bool:
 class _PromptedGenerator:
     """The prompts and output parsing shared by every provider. Subclasses implement ``_complete``."""
 
-    def __init__(self, model: str, effort: str, dialect: str, data_range: tuple[str, str]) -> None:
+    def __init__(
+        self, model: str, effort: str, dialect: str, data_range: tuple[str, str], dialect_notes: str | None = None
+    ) -> None:
         self.model = model
         self.effort = effort
         self.system_prompt = SQL_SYSTEM_PROMPT.format(
-            dialect_notes=DIALECT_NOTES.get(dialect, f"The database dialect is {dialect}."),
+            dialect_notes=dialect_notes or DIALECT_NOTES.get(dialect, f"The database dialect is {dialect}."),
             data_start=data_range[0],
             data_end=data_range[1],
         )
@@ -235,10 +237,11 @@ class ClaudeGenerator(_PromptedGenerator):
         dialect: str = "sqlite",
         data_range: tuple[str, str] = ("", ""),
         client=None,
+        dialect_notes: str | None = None,
     ) -> None:
         import anthropic  # imported here so the rest of the package works without the SDK configured
 
-        super().__init__(model, effort, dialect, data_range)
+        super().__init__(model, effort, dialect, data_range, dialect_notes)
         self._anthropic = anthropic
         self.client = client or anthropic.Anthropic()
         self.fallbacks = fallbacks
@@ -297,11 +300,12 @@ class OpenAICompatibleGenerator(_PromptedGenerator):
         dialect: str = "sqlite",
         data_range: tuple[str, str] = ("", ""),
         client=None,
+        dialect_notes: str | None = None,
     ) -> None:
         import openai
 
         # Claude's two highest effort levels do not exist on most of these models.
-        super().__init__(model, {"xhigh": "high", "max": "high"}.get(effort, effort), dialect, data_range)
+        super().__init__(model, {"xhigh": "high", "max": "high"}.get(effort, effort), dialect, data_range, dialect_notes)
         self._openai = openai
         # Free tiers allow few requests per minute, so wait and retry more than the SDK's default of 2 times.
         self.client = client or openai.OpenAI(api_key=api_key, base_url=base_url or None, max_retries=6, timeout=120.0)
@@ -346,7 +350,9 @@ class OpenAICompatibleGenerator(_PromptedGenerator):
         return text
 
 
-def build_generator(settings, dialect: str, data_range: tuple[str, str]) -> Generator:
+def build_generator(
+    settings, dialect: str, data_range: tuple[str, str], dialect_notes: str | None = None
+) -> Generator:
     if settings.provider in API_KEY_VARIABLES:
         return OpenAICompatibleGenerator(
             model=settings.model,
@@ -355,6 +361,7 @@ def build_generator(settings, dialect: str, data_range: tuple[str, str]) -> Gene
             effort=settings.effort,
             dialect=dialect,
             data_range=data_range,
+            dialect_notes=dialect_notes,
         )
     return ClaudeGenerator(
         model=settings.model,
@@ -362,4 +369,5 @@ def build_generator(settings, dialect: str, data_range: tuple[str, str]) -> Gene
         fallbacks=settings.fallbacks,
         dialect=dialect,
         data_range=data_range,
+        dialect_notes=dialect_notes,
     )

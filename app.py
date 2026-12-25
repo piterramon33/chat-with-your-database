@@ -29,7 +29,9 @@ def load():
     components = build_components(settings)
     generator = None
     if credentials_available(settings.provider):
-        generator = build_generator(settings, components.executor.sqlglot_dialect, components.data_range)
+        generator = build_generator(
+            settings, components.executor.sqlglot_dialect, components.data_range, components.dialect_notes
+        )
     return settings, components, build_pipeline(settings, generator, components)
 
 
@@ -161,7 +163,7 @@ def sidebar(settings, components) -> str:
             f"- {settings.timeout_seconds:g} s timeout\n- Up to {settings.max_retries} repair attempts"
         )
         st.subheader("Schema")
-        st.caption(f"Sample store data from {components.data_range[0]} to {components.data_range[1]}.")
+        st.caption(f"{components.title} from {components.data_range[0]} to {components.data_range[1]}.")
         for table in components.tables.values():
             with st.expander(table.name):
                 st.caption(table.description)

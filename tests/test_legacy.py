@@ -1,0 +1,117 @@
+"""The messy legacy database: same business facts as the clean store, stored very differently.
+
+The most important test here checks the legacy gold answers: each one is compared with an
+independent query on the clean store database that answers the same business question. A gold
+query that forgets a trap (soft-deleted test accounts, cents, percent points, codes, integer
+dates) gives a different result and fails.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from chatdb.config import Settings
+from chatdb.datasets import get_dataset
+from chatdb.evaluation import harness_check, load_questions, results_match
+from chatdb.executor import ReadOnlyExecutor
+from chatdb.legacy import build_sqlite
+from chatdb.pipeline import components_for
+
+LEGACY = load_questions(get_dataset("legacy").questions_path)
+BY_ID = {q.id: q for q in LEGACY}
+REVENUE = "oi.quantity * oi.unit_price * (1 - oi.discount)"
+COMPLETED = "FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed'"
+
+# The same business question, answered on the clean store database.
+STORE_EQUIVALENTS = {
+    "l01": "SELECT COUNT(*) FROM customers",
+    "l02": f"SELECT SUM({REVENUE}) {COMPLETED} AND strftime('%Y', o.order_date) = '2025'",
+    "l03": f"SELECT SUM({REVENUE}) {COMPLETED} AND o.channel = 'mobile' AND strftime('%Y', o.order_date) = '2024'",
+    "l04": "SELECT s.name, SUM(oi.quantity) FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id "
+    "JOIN products AS p ON p.product_id = oi.product_id JOIN suppliers AS s ON s.supplier_id = p.supplier_id "
+    "WHERE o.status = 'completed' GROUP BY s.supplier_id, s.name",
+    "l05": f"SELECT AVG(t) FROM (SELECT SUM({REVENUE}) AS t {COMPLETED} GROUP BY o.order_id)",
+    "l06": "SELECT c.name, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS r FROM order_items AS oi "
+    "JOIN orders AS o ON o.order_id = oi.order_id JOIN customers AS c ON c.customer_id = o.customer_id "
+    "WHERE o.status = 'completed' GROUP BY c.customer_id, c.name ORDER BY r DESC LIMIT 5",
+    "l07": "SELECT cat.name, ROUND(AVG(r.rating), 2) FROM reviews AS r JOIN products AS p ON p.product_id = r.product_id "
+    "JOIN categories AS cat ON cat.category_id = p.category_id GROUP BY cat.category_id, cat.name",
+    "l08": "SELECT COUNT(*) FROM products AS p WHERE p.discontinued = 0 "
+    "AND NOT EXISTS (SELECT 1 FROM order_items AS oi WHERE oi.product_id = p.product_id)",
+    "l09": "SELECT COUNT(*) FROM customers WHERE country = 'Spain'",
+    "l10": "SELECT ROUND(100.0 * SUM(CASE WHEN status = 'returned' THEN 1 ELSE 0 END) / COUNT(*), 2) FROM orders "
+    "WHERE status IN ('completed', 'returned') GROUP BY channel",
+    "l11": "SELECT name FROM products WHERE discontinued = 1",
+    "l12": f"SELECT cat.name, ROUND(100.0 * (SUM({REVENUE}) - SUM(oi.quantity * p.unit_cost)) / SUM({REVENUE}), 2) "
+    "FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id "
+    "JOIN categories AS cat ON cat.category_id = p.category_id WHERE o.status = 'completed' GROUP BY cat.category_id, cat.name",
+    "l13": "SELECT COUNT(*) FROM orders WHERE status = 'pending'",
+    "l14": "SELECT ROUND(AVG(julianday(shipped_date) - julianday(order_date)), 2) FROM orders "
+    "WHERE status = 'completed' AND shipped_date IS NOT NULL",
+    "l15": "SELECT COUNT(*) FROM reviews WHERE rating <= 2 AND strftime('%Y', review_date) = '2025'",
+    "l17": "SELECT COUNT(DISTINCT customer_id) FROM orders WHERE status = 'completed' AND strftime('%Y', order_date) = '2025'",
+    "l18": f"SELECT SUM(oi.quantity * oi.unit_price * oi.discount) {COMPLETED} AND strftime('%Y', o.order_date) = '2025'",
+}
+
+
+@pytest.fixture(scope="module")
+def legacy(tmp_path_factory):
+    path = tmp_path_factory.mktemp("legacy") / "legacy.db"
+    build_sqlite(path)
+    settings = Settings(dataset="legacy")
+    return components_for(ReadOnlyExecutor.for_sqlite(path, settings.max_rows, settings.timeout_seconds), settings)
+
+
+def test_question_set_shape():
+    assert len(LEGACY) == 21
+    assert len({q.id for q in LEGACY}) == 21
+    assert sum(q.expected == "unanswerable" for q in LEGACY) == 3
+
+
+def test_every_legacy_gold_query_is_usable(legacy):
+    assert harness_check(legacy.guard, legacy.executor, LEGACY) == []
+
+
+@pytest.mark.parametrize("question_id", sorted(STORE_EQUIVALENTS))
+def test_gold_answer_matches_the_clean_store(legacy, components, question_id):
+    question = BY_ID[question_id]
+    gold = legacy.executor.run(question.gold_sql, max_rows=10_000).rows
+    store = components.executor.run(STORE_EQUIVALENTS[question_id], max_rows=10_000).rows
+    assert results_match(store, gold, ordered=question.ordered), (gold, store)
+
+
+def test_every_answerable_question_without_a_store_equivalent_is_listed():
+    # Only the currency question has no counterpart in the clean store, which has no exchange rates.
+    answerable = {q.id for q in LEGACY if q.expected == "answer"}
+    assert answerable - set(STORE_EQUIVALENTS) == {"l16"}
+
+
+def test_traps_change_the_answer(legacy):
+    """Forgetting a trap must give a different result, or the question would not test it."""
+    run = lambda sql: legacy.executor.run(sql, max_rows=10_000).rows  # noqa: E731
+    with_test_accounts = run(BY_ID["l02"].gold_sql.replace(" AND c.del_flg = 'N'", ""))
+    assert not results_match(run(BY_ID["l02"].gold_sql), with_test_accounts)
+    header_total = run("SELECT AVG(tot_amt) FROM so_hdr WHERE sts = 'C'")
+    assert not results_match(run(BY_ID["l05"].gold_sql), header_total)
+    top_with_tests = run(BY_ID["l06"].gold_sql.replace(" AND c.del_flg = 'N'", ""))
+    assert any("TEST" in str(row[0]) for row in top_with_tests)
+
+
+def test_euro_conversion_uses_a_rate_for_every_order(legacy):
+    """Every 2025 order must find its month's EUR rate, or the euro total would silently drop orders."""
+    missing = legacy.executor.run(
+        "SELECT COUNT(*) FROM so_hdr AS h LEFT JOIN fx_rt AS f ON f.ccy = 'EUR' AND f.eff_dt = h.so_dt / 100 * 100 + 1 "
+        "WHERE h.so_dt BETWEEN 20250101 AND 20251231 AND f.eff_dt IS NULL"
+    ).rows
+    assert missing == [(0,)]
+
+
+def test_retrieval_finds_the_order_tables_for_sales_questions(legacy):
+    context = legacy.retriever.retrieve("What were our net sales in 2025, in USD?")
+    assert {"so_hdr", "so_ln"} <= set(context.table_names)
+
+
+def test_store_dataset_is_unchanged(components):
+    # The default dataset still points at the clean store schema and questions.
+    assert set(components.tables) == {"customers", "suppliers", "categories", "products", "orders", "order_items", "reviews"}
+    assert get_dataset("store").questions_path.name == "questions.json"

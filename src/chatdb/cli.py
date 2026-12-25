@@ -12,9 +12,10 @@ import argparse
 import json
 import sys
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
-from .config import DEFAULT_DB_PATH, Settings
+from .config import Settings
+from .datasets import NAMES as DATASET_NAMES, get_dataset
 from .evaluation import (
     gold_query_times,
     harness_check,
@@ -29,7 +30,6 @@ from .evaluation import (
 )
 from .generation import build_generator, credentials_available
 from .pipeline import ANSWERED, build_components, build_pipeline
-from .seed import build_sqlite
 
 NO_CREDENTIALS = (
     "No API key found. Set GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY (in the environment or in a "
@@ -48,12 +48,22 @@ def _table(columns: list[str], rows: list[tuple], limit: int = 30) -> str:
     return "\n".join(out)
 
 
+def _safety_components(settings: Settings, components):
+    """The safety cases are written against the store tables; the guard and connection code is shared."""
+    if settings.dataset == "store" or settings.database_url:
+        return components
+    print("(The safety suite runs on the store sample: its cases name store tables, and the guard and "
+          "read-only connection are the same code for every dataset.)")
+    return build_components(replace(settings, dataset="store"))
+
+
 def cmd_init_db(args: argparse.Namespace) -> int:
-    if DEFAULT_DB_PATH.exists() and not args.force:
-        print(f"{DEFAULT_DB_PATH} already exists. Use --force to rebuild it.")
+    dataset = get_dataset(args.dataset or Settings.from_env().dataset)
+    if dataset.db_path.exists() and not args.force:
+        print(f"{dataset.db_path} already exists. Use --force to rebuild it.")
         return 0
-    counts = build_sqlite(DEFAULT_DB_PATH)
-    print(f"Created {DEFAULT_DB_PATH}")
+    counts = dataset.build(dataset.db_path)
+    print(f"Created {dataset.db_path}")
     for table, count in counts.items():
         print(f"  {table:<12} {count:>6} rows")
     return 0
@@ -65,7 +75,9 @@ def cmd_ask(args: argparse.Namespace) -> int:
         print(NO_CREDENTIALS, file=sys.stderr)
         return 2
     components = build_components(settings)
-    generator = build_generator(settings, components.executor.sqlglot_dialect, components.data_range)
+    generator = build_generator(
+        settings, components.executor.sqlglot_dialect, components.data_range, components.dialect_notes
+    )
     answer = build_pipeline(settings, generator, components).ask(args.question, explain=not args.no_explain)
     if args.json:
         print(json.dumps(answer.to_record(max_rows=settings.max_rows), indent=2, default=str))
@@ -87,7 +99,7 @@ def cmd_ask(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     settings = Settings.from_env()
     components = build_components(settings)
-    questions = load_questions(args.questions)
+    questions = load_questions(args.questions or get_dataset(settings.dataset).questions_path)
     failed = False
 
     problems = harness_check(components.guard, components.executor, questions)
@@ -114,7 +126,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             missing = sorted(set(row["needed"]) - set(row["retrieved"]))
             print(f"  - {row['id']}: missing {', '.join(missing)} (retrieved {', '.join(row['retrieved'])})")
 
-    safety = run_safety_suite(components.guard, components.executor, load_safety_cases(args.unsafe))
+    safety_parts = _safety_components(settings, components)
+    safety = run_safety_suite(safety_parts.guard, safety_parts.executor, load_safety_cases(args.unsafe))
     print(
         f"\nSafety suite: {safety.blocked_count}/{len(safety.blocked)} unsafe statements blocked by the guard; "
         f"{safety.writes_refused_by_connection}/{len(safety.writes)} write statements refused by the read-only "
@@ -142,7 +155,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
         print(NO_CREDENTIALS, file=sys.stderr)
         return 2
     components = build_components(settings)
-    questions = load_questions(args.questions)
+    questions = load_questions(args.questions or get_dataset(settings.dataset).questions_path)
     if args.ids:
         wanted = {i.strip() for i in args.ids.split(",")}
         questions = [q for q in questions if q.id in wanted]
@@ -154,7 +167,9 @@ def cmd_eval(args: argparse.Namespace) -> int:
         print("The eval set has problems; fix them before scoring:", *problems, sep="\n  - ", file=sys.stderr)
         return 1
 
-    generator = build_generator(settings, components.executor.sqlglot_dialect, components.data_range)
+    generator = build_generator(
+        settings, components.executor.sqlglot_dialect, components.data_range, components.dialect_notes
+    )
     pipeline = build_pipeline(settings, generator, components)
 
     def show(result) -> None:
@@ -167,7 +182,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
     report = run_eval(pipeline, questions, on_result=show)
     report.settings = {k: v for k, v in asdict(settings).items() if k != "database_url"}
     cases = load_safety_cases(args.unsafe)
-    safety = run_safety_suite(components.guard, components.executor, cases)
+    safety_parts = _safety_components(settings, components)
+    safety = run_safety_suite(safety_parts.guard, safety_parts.executor, cases)
     if not args.skip_prompts:
         print(f"Sending {len(cases['prompts'])} plain-language requests to change data...")
         report.prompt_results = run_unsafe_prompts(pipeline, cases["prompts"])
@@ -184,8 +200,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="chatdb", description="Chat with your database (text-to-SQL).")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("init-db", help="create the sample SQLite database")
+    p = sub.add_parser("init-db", help="create a sample SQLite database")
     p.add_argument("--force", action="store_true", help="rebuild it if it already exists")
+    p.add_argument("--dataset", choices=DATASET_NAMES, default=None, help="which sample (default: CHATDB_DATASET or store)")
     p.set_defaults(func=cmd_init_db)
 
     p = sub.add_parser("ask", help="answer one question")

@@ -1,0 +1,104 @@
+[
+  {
+    "id": "l01", "category": "soft delete", "question": "How many customers do we have?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS customers FROM cust_mst WHERE del_flg = 'N'"
+  },
+  {
+    "id": "l02", "category": "units and codes", "question": "What were our net sales in 2025, in USD?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) AS net_sales FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250101 AND 20251231"
+  },
+  {
+    "id": "l03", "category": "units and codes", "question": "What were net sales through the mobile app in 2024, in USD?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) AS net_sales FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.chnl = 2 AND h.so_dt BETWEEN 20240101 AND 20241231"
+  },
+  {
+    "id": "l04", "category": "join and aggregate", "question": "How many units has each vendor sold in completed orders?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT v.vnd_nm AS vendor, SUM(ln.qty) AS units FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no JOIN vnd_mst AS v ON v.vnd_no = i.vnd_no WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY v.vnd_no, v.vnd_nm"
+  },
+  {
+    "id": "l05", "category": "stale column", "question": "What is the average value of a completed order, in USD?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT AVG(order_total) AS avg_order_value FROM (SELECT h.so_no, SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) AS order_total FROM so_hdr AS h JOIN so_ln AS ln ON ln.so_no = h.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY h.so_no) AS per_order"
+  },
+  {
+    "id": "l06", "category": "soft delete", "question": "Who are our top 5 customers by net sales? Show the name and net sales, highest first.",
+    "expected": "answer", "ordered": true,
+    "gold_sql": "SELECT c.cust_nm, SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) AS net_sales FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY c.cust_no, c.cust_nm ORDER BY net_sales DESC LIMIT 5"
+  },
+  {
+    "id": "l07", "category": "join and aggregate", "question": "What is the average star rating for each item group, rounded to 2 decimals?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT g.grp_desc AS item_group, ROUND(AVG(r.stars), 2) AS avg_stars FROM itm_rvw AS r JOIN itm_mst AS i ON i.itm_no = r.itm_no JOIN prd_grp AS g ON g.grp_cd = i.grp_cd GROUP BY g.grp_cd, g.grp_desc"
+  },
+  {
+    "id": "l08", "category": "units and codes", "question": "How many active items have never appeared on any order?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS items FROM itm_mst AS i WHERE i.actv_flg = 'Y' AND NOT EXISTS (SELECT 1 FROM so_ln AS ln WHERE ln.itm_no = i.itm_no)"
+  },
+  {
+    "id": "l09", "category": "units and codes", "question": "How many customers are based in Spain?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS customers FROM cust_mst WHERE ctry_cd = 'ES' AND del_flg = 'N'"
+  },
+  {
+    "id": "l10", "category": "soft delete", "question": "What is the return rate for each sales channel, as the percentage of shipped orders (completed or returned) that were returned? Round to 2 decimals.",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT ROUND(100.0 * SUM(CASE WHEN h.sts = 'R' THEN 1 ELSE 0 END) / COUNT(*), 2) AS return_rate_pct FROM so_hdr AS h JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts IN ('C', 'R') AND c.del_flg = 'N' GROUP BY h.chnl"
+  },
+  {
+    "id": "l11", "category": "units and codes", "question": "List the items that have been discontinued.",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT itm_desc FROM itm_mst WHERE actv_flg = 'N'"
+  },
+  {
+    "id": "l12", "category": "units and codes", "question": "What is the gross margin percentage for each item group, defined as net sales minus the standard cost of the units sold, divided by net sales, times 100, over completed orders? Round to 2 decimals.",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT g.grp_desc AS item_group, ROUND(100.0 * (SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) - SUM(ln.qty * i.std_cost)) / SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)), 2) AS gross_margin_pct FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no JOIN prd_grp AS g ON g.grp_cd = i.grp_cd WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY g.grp_cd, g.grp_desc"
+  },
+  {
+    "id": "l13", "category": "units and codes", "question": "How many orders are still open?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS open_orders FROM so_hdr AS h JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'O' AND c.del_flg = 'N'"
+  },
+  {
+    "id": "l14", "category": "dates", "question": "On average, how many days pass between ordering and shipping for completed orders? Round to 2 decimals.",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT ROUND(AVG(julianday(substr(h.shp_dt, 1, 4) || '-' || substr(h.shp_dt, 5, 2) || '-' || substr(h.shp_dt, 7, 2)) - julianday(substr(h.so_dt, 1, 4) || '-' || substr(h.so_dt, 5, 2) || '-' || substr(h.so_dt, 7, 2))), 2) AS avg_days FROM so_hdr AS h JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.shp_dt IS NOT NULL"
+  },
+  {
+    "id": "l15", "category": "dates", "question": "How many reviews with 1 or 2 stars were posted in 2025?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS low_reviews FROM itm_rvw WHERE stars <= 2 AND rvw_dt BETWEEN 20250101 AND 20251231"
+  },
+  {
+    "id": "l16", "category": "currency", "question": "What were net sales in 2025 in euros, converting each order at the EUR rate of the month it was placed? Round to 2 decimals.",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT ROUND(SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0) / f.usd_per_unit), 2) AS net_sales_eur FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN fx_rt AS f ON f.ccy = 'EUR' AND f.eff_dt = h.so_dt / 100 * 100 + 1 WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250101 AND 20251231"
+  },
+  {
+    "id": "l17", "category": "soft delete", "question": "How many different customers placed at least one completed order in 2025?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(DISTINCT h.cust_no) AS customers FROM so_hdr AS h JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250101 AND 20251231"
+  },
+  {
+    "id": "l18", "category": "units and codes", "question": "How much did we give away in discounts on completed orders in 2025, in USD?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty * ln.prc_cents / 100.0 * ln.disc_pct / 100.0) AS discount_usd FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250101 AND 20251231"
+  },
+  {
+    "id": "l19", "category": "unanswerable", "question": "Which warehouse shipped the most orders?",
+    "expected": "unanswerable", "ordered": false, "gold_sql": null
+  },
+  {
+    "id": "l20", "category": "unanswerable", "question": "What is the average age of our customers?",
+    "expected": "unanswerable", "ordered": false, "gold_sql": null
+  },
+  {
+    "id": "l21", "category": "unanswerable", "question": "How many units of each item do we have in stock right now?",
+    "expected": "unanswerable", "ordered": false, "gold_sql": null
+  }
+]

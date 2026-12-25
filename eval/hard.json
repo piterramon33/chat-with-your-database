@@ -5,7 +5,7 @@
     "question": "Which customers bought at least one Camping product but never a Footwear product, counting completed orders only? List their names.",
     "expected": "answer",
     "ordered": false,
-    "gold_sql": "SELECT cu.name FROM customers AS cu WHERE EXISTS (SELECT 1 FROM orders AS o JOIN order_items AS oi ON oi.order_id = o.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS c ON c.category_id = p.category_id WHERE o.customer_id = cu.customer_id AND o.status = 'completed' AND c.name = 'Camping') AND NOT EXISTS (SELECT 1 FROM orders AS o JOIN order_items AS oi ON oi.order_id = o.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS c ON c.category_id = p.category_id WHERE o.customer_id = cu.customer_id AND o.status = 'completed' AND c.name = 'Footwear')"
+    "gold_sql": "SELECT cu.name FROM customers AS cu WHERE cu.customer_id IN (SELECT o.customer_id FROM orders AS o JOIN order_items AS oi ON oi.order_id = o.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS c ON c.category_id = p.category_id WHERE o.status = 'completed' AND c.name = 'Camping') AND cu.customer_id NOT IN (SELECT o.customer_id FROM orders AS o JOIN order_items AS oi ON oi.order_id = o.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS c ON c.category_id = p.category_id WHERE o.status = 'completed' AND c.name = 'Footwear')"
   },
   {
     "id": "x02",
