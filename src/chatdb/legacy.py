@@ -106,6 +106,9 @@ so_hdr = Table(
         comment="Header total in USD before line discounts. Legacy field, only filled before 2024-07.",
     ),
     comment="Sales order headers, one row per order.",
+    # Any question about orders must leave out the soft-deleted test accounts, and that rule lives
+    # in cust_mst, so retrieval always sends the customer table along with the order headers.
+    info={"companions": ("cust_mst",)},
 )
 
 so_ln = Table(

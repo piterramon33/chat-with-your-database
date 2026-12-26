@@ -169,9 +169,11 @@ class SchemaRetriever:
         for i, left in enumerate(selected):
             for right in selected[i + 1 :]:
                 widened.extend(self._path(left, right))
-        for name in list(dict.fromkeys(widened)):
-            widened.extend(c for c in self.tables[name].companions if c in self.tables)
+        # Companions chain (order lines bring the header, the header brings the customer table),
+        # so keep adding until nothing new appears.
         names = list(dict.fromkeys(widened))
+        for name in names:  # the list grows while it is walked
+            names.extend(c for c in self.tables[name].companions if c in self.tables and c not in names)
         names.sort(key=lambda name: -scores.get(name, 0.0))
 
         return RetrievedContext(

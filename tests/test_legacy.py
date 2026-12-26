@@ -145,6 +145,21 @@ def test_retrieval_finds_the_order_tables_for_sales_questions(legacy):
     assert {"so_hdr", "so_ln"} <= set(context.table_names)
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How many units of Footwear items were sold in completed orders?",  # so_hdr arrives only as so_ln's companion
+        "What is the return rate for each sales channel?",
+        "What were net sales through the mobile app in 2024, in USD?",
+    ],
+)
+def test_order_questions_always_bring_the_customer_table(legacy, question):
+    """The soft-delete rule lives in cust_mst, so every prompt with order headers must include it."""
+    names = set(legacy.retriever.retrieve(question).table_names)
+    if "so_hdr" in names:
+        assert "cust_mst" in names
+
+
 def test_store_dataset_is_unchanged(components):
     # The default dataset still points at the clean store schema and questions.
     assert set(components.tables) == {"customers", "suppliers", "categories", "products", "orders", "order_items", "reviews"}
