@@ -220,6 +220,49 @@ practice is ambiguity: unclear column names, business terms the question leaves 
 schemas with hundreds of tables. Measuring that needs a messier database, not more questions about
 this one.
 
+### A messy database: where it does fail (2026-12-25)
+
+Clean schemas stopped producing failures, so a second sample database was added: the same business
+facts stored the way an old ERP keeps them ([legacy.py](src/chatdb/legacy.py), `CHATDB_DATASET=legacy`).
+It has cryptic names (`so_hdr`, `so_ln`, `itm_mst`, `cust_mst`), codes instead of values (status
+`C/X/O/R`, channel `1/2/3`, ISO country codes), mixed units (prices in cents, discounts in percent
+points, costs in dollars), integer dates (`20250314`), a header total nobody maintains, distractor
+tables (warehouses, an audit log, an import staging table), monthly exchange rates, and six
+soft-deleted internal test accounts with large orders that inflate any total or ranking that forgets
+the rule in `cust_mst`. Only 6 retrieval examples come with it, and they leave most of these
+conventions for the model to read from the column descriptions.
+
+Because the facts match the clean store, the gold answers are checked against it: for 25 of the 27
+answerable legacy questions, an independent query on the store must return the same result
+([tests/test_legacy.py](tests/test_legacy.py)), so a gold query that falls into a trap fails the tests.
+
+| Gemini, one run each | Before the fix | After the fix |
+| --- | --- | --- |
+| 21 legacy questions ([eval/legacy.json](eval/legacy.json)) | 14/18 answerable (77.8%), 3/3 declined | **17/18 (94.4%)**, 3/3 declined |
+| 10 unseen legacy questions ([eval/legacy_holdout.json](eval/legacy_holdout.json)) | 7/9, 1/1 declined | **9/9**, 1/1 declined |
+| Valid SQL on the first try, retries | 100%, 0 | 100%, 0 |
+
+**What failed, and the fix.** All four misses in the first run had one cause: the answer counted the
+test accounts. The SQL was otherwise right, cents, percent points, status and channel codes, integer
+dates and even the currency join included, but `cust_mst`, where the exclusion rule is written,
+never reached the prompt: "net sales by channel" never mentions customers, so retrieval did not pick
+the table. That is the silent failure that matters most in practice, a valid query with a plausible
+but wrong number. The fix declares `cust_mst` a companion of `so_hdr` (the order header always
+brings the customer table), and companions now chain (order lines bring the header, which brings the
+customers); before, a header that arrived as a companion did not bring its own.
+
+**How it was measured.** The fix came from reading the 21 questions' failures, so the 10 unseen
+questions were written, checked against the store and scored *before* the change, then scored again
+after it. Six of those nine answerable questions change if the test accounts are counted; the other
+three are controls. They went from 7/9 to 9/9.
+
+**What still fails.** l04 (units per vendor): the customer table and its rule were in the prompt, and
+the model still did not apply the rule to a question that does not mention customers. That is a
+different failure, following a rule the question does not ask about, and it is left unfixed rather
+than tuned against the same questions. One more caveat: l12's gold answer was loosened after the
+first run to score the margin values only, because answering per group code (`APP`) instead of per
+group name (`Apparel`) is a fair reading of "for each item group"; it did not change that run's score.
+
 With a key set, `chatdb eval` asks all 30 questions plus 6 plain-language requests to change data,
 prints this table, and saves the full report (every question, its SQL, outcome and timings) to
 `reports/`. On a free tier, `chatdb eval --pause 10` waits between questions to stay under the
@@ -309,6 +352,8 @@ eval/
   questions.json           30 questions with gold SQL (25 answerable, 5 unanswerable)
   holdout.json             17 unseen questions, used only to check prompt changes
   hard.json                18 harder unseen questions (window functions, anti-joins, traps)
+  legacy.json              21 questions for the messy legacy database (CHATDB_DATASET=legacy)
+  legacy_holdout.json      10 unseen legacy questions, used only to check changes
   unsafe.json              adversarial SQL, safe look-alikes, and plain-language write requests
 tests/                     pytest suite (no network, no API key)
 ```
