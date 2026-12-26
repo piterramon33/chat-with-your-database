@@ -42,7 +42,7 @@ STORE_EQUIVALENTS = {
     "l10": "SELECT ROUND(100.0 * SUM(CASE WHEN status = 'returned' THEN 1 ELSE 0 END) / COUNT(*), 2) FROM orders "
     "WHERE status IN ('completed', 'returned') GROUP BY channel",
     "l11": "SELECT name FROM products WHERE discontinued = 1",
-    "l12": f"SELECT cat.name, ROUND(100.0 * (SUM({REVENUE}) - SUM(oi.quantity * p.unit_cost)) / SUM({REVENUE}), 2) "
+    "l12": f"SELECT ROUND(100.0 * (SUM({REVENUE}) - SUM(oi.quantity * p.unit_cost)) / SUM({REVENUE}), 2) "
     "FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id "
     "JOIN categories AS cat ON cat.category_id = p.category_id WHERE o.status = 'completed' GROUP BY cat.category_id, cat.name",
     "l13": "SELECT COUNT(*) FROM orders WHERE status = 'pending'",
@@ -51,6 +51,26 @@ STORE_EQUIVALENTS = {
     "l15": "SELECT COUNT(*) FROM reviews WHERE rating <= 2 AND strftime('%Y', review_date) = '2025'",
     "l17": "SELECT COUNT(DISTINCT customer_id) FROM orders WHERE status = 'completed' AND strftime('%Y', order_date) = '2025'",
     "l18": f"SELECT SUM(oi.quantity * oi.unit_price * oi.discount) {COMPLETED} AND strftime('%Y', o.order_date) = '2025'",
+}
+
+
+HOLDOUT = load_questions(get_dataset("legacy").questions_path.parent / "legacy_holdout.json")
+HOLDOUT_BY_ID = {q.id: q for q in HOLDOUT}
+SALES = f"FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id"
+HOLDOUT_STORE_EQUIVALENTS = {
+    "lh01": f"SELECT SUM({REVENUE}) {COMPLETED} AND strftime('%Y', o.order_date) = '2024'",
+    "lh02": "SELECT COUNT(*) FROM orders WHERE status = 'completed' AND channel = 'store' AND strftime('%Y', order_date) = '2025'",
+    "lh03": f"SELECT SUM({REVENUE}) {SALES} JOIN customers AS c ON c.customer_id = o.customer_id "
+    "WHERE o.status = 'completed' GROUP BY c.segment",
+    "lh04": f"SELECT SUM(oi.quantity) {SALES} JOIN products AS p ON p.product_id = oi.product_id "
+    "JOIN categories AS cat ON cat.category_id = p.category_id WHERE o.status = 'completed' AND cat.name = 'Footwear'",
+    "lh05": f"SELECT SUM(oi.quantity) {SALES} JOIN products AS p ON p.product_id = oi.product_id "
+    "JOIN categories AS cat ON cat.category_id = p.category_id WHERE o.status = 'completed' AND cat.name = 'Electronics'",
+    "lh06": f"SELECT p.name, SUM(oi.quantity) AS u {SALES} JOIN products AS p ON p.product_id = oi.product_id "
+    "WHERE o.status = 'completed' GROUP BY p.product_id, p.name ORDER BY u DESC LIMIT 1",
+    "lh07": "SELECT ROUND(AVG(n), 2) FROM (SELECT o.order_id, COUNT(*) AS n FROM orders AS o "
+    "JOIN order_items AS oi ON oi.order_id = o.order_id WHERE o.status = 'completed' GROUP BY o.order_id)",
+    "lh08": "SELECT COUNT(*) FROM customers WHERE strftime('%Y', signup_date) = '2024'",
 }
 
 
@@ -77,6 +97,20 @@ def test_gold_answer_matches_the_clean_store(legacy, components, question_id):
     question = BY_ID[question_id]
     gold = legacy.executor.run(question.gold_sql, max_rows=10_000).rows
     store = components.executor.run(STORE_EQUIVALENTS[question_id], max_rows=10_000).rows
+    assert results_match(store, gold, ordered=question.ordered), (gold, store)
+
+
+def test_holdout_is_usable_and_unseen(legacy):
+    assert len(HOLDOUT) == 10 and sum(q.expected == "unanswerable" for q in HOLDOUT) == 1
+    assert harness_check(legacy.guard, legacy.executor, HOLDOUT) == []
+    assert not {q.question for q in HOLDOUT} & {q.question for q in LEGACY}
+
+
+@pytest.mark.parametrize("question_id", sorted(HOLDOUT_STORE_EQUIVALENTS))
+def test_holdout_gold_answer_matches_the_clean_store(legacy, components, question_id):
+    question = HOLDOUT_BY_ID[question_id]
+    gold = legacy.executor.run(question.gold_sql, max_rows=10_000).rows
+    store = components.executor.run(HOLDOUT_STORE_EQUIVALENTS[question_id], max_rows=10_000).rows
     assert results_match(store, gold, ordered=question.ordered), (gold, store)
 
 

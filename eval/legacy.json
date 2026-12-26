@@ -57,7 +57,7 @@
   {
     "id": "l12", "category": "units and codes", "question": "What is the gross margin percentage for each item group, defined as net sales minus the standard cost of the units sold, divided by net sales, times 100, over completed orders? Round to 2 decimals.",
     "expected": "answer", "ordered": false,
-    "gold_sql": "SELECT g.grp_desc AS item_group, ROUND(100.0 * (SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) - SUM(ln.qty * i.std_cost)) / SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)), 2) AS gross_margin_pct FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no JOIN prd_grp AS g ON g.grp_cd = i.grp_cd WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY g.grp_cd, g.grp_desc"
+    "gold_sql": "SELECT ROUND(100.0 * (SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) - SUM(ln.qty * i.std_cost)) / SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)), 2) AS gross_margin_pct FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no JOIN prd_grp AS g ON g.grp_cd = i.grp_cd WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY g.grp_cd, g.grp_desc"
   },
   {
     "id": "l13", "category": "units and codes", "question": "How many orders are still open?",

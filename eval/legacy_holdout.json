@@ -1,0 +1,51 @@
+[
+  {
+    "id": "lh01", "category": "soft delete", "question": "What were our net sales in 2024, in USD?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) AS net_sales FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20240101 AND 20241231"
+  },
+  {
+    "id": "lh02", "category": "units and codes", "question": "How many completed orders were placed in the retail store in 2025?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS orders FROM so_hdr AS h JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND h.chnl = 3 AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250101 AND 20251231"
+  },
+  {
+    "id": "lh03", "category": "soft delete", "question": "What are the total net sales for each customer segment?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) AS net_sales FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY c.seg_cd"
+  },
+  {
+    "id": "lh04", "category": "units and codes", "question": "How many units of Footwear items were sold in completed orders?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty) AS units FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no JOIN prd_grp AS g ON g.grp_cd = i.grp_cd WHERE h.sts = 'C' AND c.del_flg = 'N' AND g.grp_desc = 'Footwear'"
+  },
+  {
+    "id": "lh05", "category": "soft delete", "question": "How many units of Electronics items were sold in completed orders?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty) AS units FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no JOIN prd_grp AS g ON g.grp_cd = i.grp_cd WHERE h.sts = 'C' AND c.del_flg = 'N' AND g.grp_desc = 'Electronics'"
+  },
+  {
+    "id": "lh06", "category": "soft delete", "question": "Which item has sold the most units in completed orders, and how many?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT i.itm_desc, SUM(ln.qty) AS units FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY i.itm_no, i.itm_desc ORDER BY units DESC LIMIT 1"
+  },
+  {
+    "id": "lh07", "category": "soft delete", "question": "On average, how many lines does a completed order have? Round to 2 decimals.",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT ROUND(AVG(lines), 2) AS avg_lines FROM (SELECT h.so_no, COUNT(*) AS lines FROM so_hdr AS h JOIN so_ln AS ln ON ln.so_no = h.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY h.so_no) AS per_order"
+  },
+  {
+    "id": "lh08", "category": "soft delete", "question": "How many customer accounts were created in 2024?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS customers FROM cust_mst WHERE del_flg = 'N' AND crt_dt BETWEEN 20240101 AND 20241231"
+  },
+  {
+    "id": "lh09", "category": "currency", "question": "What were net sales in 2024 in British pounds, converting each order at the GBP rate of the month it was placed? Round to 2 decimals.",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT ROUND(SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0) / f.usd_per_unit), 2) AS net_sales_gbp FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN fx_rt AS f ON f.ccy = 'GBP' AND f.eff_dt = h.so_dt / 100 * 100 + 1 WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20240101 AND 20241231"
+  },
+  {
+    "id": "lh10", "category": "unanswerable", "question": "On average, how long do visitors spend on our website?",
+    "expected": "unanswerable", "ordered": false, "gold_sql": null
+  }
+]
