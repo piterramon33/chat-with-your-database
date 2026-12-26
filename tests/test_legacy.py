@@ -74,6 +74,24 @@ HOLDOUT_STORE_EQUIVALENTS = {
 }
 
 
+HOLDOUT2 = load_questions(get_dataset("legacy").questions_path.parent / "legacy_holdout2.json")
+HOLDOUT2_BY_ID = {q.id: q for q in HOLDOUT2}
+HOLDOUT2_STORE_EQUIVALENTS = {
+    "lr01": f"SELECT SUM(oi.quantity) {SALES} JOIN products AS p ON p.product_id = oi.product_id "
+    "WHERE o.status = 'completed' GROUP BY p.category_id",
+    "lr02": f"SELECT SUM({REVENUE}) {COMPLETED} AND o.channel = 'web' AND strftime('%Y', o.order_date) = '2025'",
+    "lr03": "SELECT COUNT(*) FROM orders WHERE status = 'completed' AND strftime('%Y', order_date) = '2024'",
+    "lr04": f"SELECT ROUND(AVG(oi.discount * 100), 2) {COMPLETED}",
+    "lr05": f"SELECT SUM({REVENUE}) {SALES} JOIN products AS p ON p.product_id = oi.product_id "
+    "WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2025' GROUP BY p.supplier_id",
+    "lr06": f"SELECT SUM(oi.quantity) {SALES} JOIN products AS p ON p.product_id = oi.product_id "
+    "WHERE o.status = 'completed' AND p.name = 'Four-Season Expedition Tent'",
+    "lr07": "SELECT COUNT(*) FROM orders WHERE status = 'cancelled' AND strftime('%Y', order_date) = '2025'",
+    "lr08": "SELECT s.name, COUNT(*) FROM products AS p JOIN suppliers AS s ON s.supplier_id = p.supplier_id "
+    "GROUP BY s.supplier_id, s.name",
+}
+
+
 @pytest.fixture(scope="module")
 def legacy(tmp_path_factory):
     path = tmp_path_factory.mktemp("legacy") / "legacy.db"
@@ -111,6 +129,22 @@ def test_holdout_gold_answer_matches_the_clean_store(legacy, components, questio
     question = HOLDOUT_BY_ID[question_id]
     gold = legacy.executor.run(question.gold_sql, max_rows=10_000).rows
     store = components.executor.run(HOLDOUT_STORE_EQUIVALENTS[question_id], max_rows=10_000).rows
+    assert results_match(store, gold, ordered=question.ordered), (gold, store)
+
+
+def test_second_holdout_is_usable_and_unseen(legacy):
+    assert len(HOLDOUT2) == 9 and sum(q.expected == "unanswerable" for q in HOLDOUT2) == 1
+    assert harness_check(legacy.guard, legacy.executor, HOLDOUT2) == []
+    seen = {q.question for q in LEGACY} | {q.question for q in HOLDOUT}
+    assert not {q.question for q in HOLDOUT2} & seen
+    assert set(HOLDOUT2_STORE_EQUIVALENTS) == {q.id for q in HOLDOUT2 if q.expected == "answer"}
+
+
+@pytest.mark.parametrize("question_id", sorted(HOLDOUT2_STORE_EQUIVALENTS))
+def test_second_holdout_gold_answer_matches_the_clean_store(legacy, components, question_id):
+    question = HOLDOUT2_BY_ID[question_id]
+    gold = legacy.executor.run(question.gold_sql, max_rows=10_000).rows
+    store = components.executor.run(HOLDOUT2_STORE_EQUIVALENTS[question_id], max_rows=10_000).rows
     assert results_match(store, gold, ordered=question.ordered), (gold, store)
 
 

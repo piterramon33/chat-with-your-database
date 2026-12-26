@@ -1,0 +1,46 @@
+[
+  {
+    "id": "lr01", "category": "soft delete", "question": "How many units of each item group were sold in completed orders?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty) AS units FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no WHERE h.sts = 'C' AND c.del_flg = 'N' GROUP BY i.grp_cd"
+  },
+  {
+    "id": "lr02", "category": "soft delete", "question": "What were net sales through the web channel in 2025, in USD?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) AS net_sales FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND h.chnl = 1 AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250101 AND 20251231"
+  },
+  {
+    "id": "lr03", "category": "soft delete", "question": "How many completed orders were there in 2024?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS orders FROM so_hdr AS h JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20240101 AND 20241231"
+  },
+  {
+    "id": "lr04", "category": "soft delete", "question": "What is the average discount, in percent points, across all lines of completed orders? Round to 2 decimals.",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT ROUND(AVG(ln.disc_pct), 2) AS avg_discount_pct FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'C' AND c.del_flg = 'N'"
+  },
+  {
+    "id": "lr05", "category": "soft delete", "question": "What were total net sales for each vendor in 2025, in USD?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty * ln.prc_cents / 100.0 * (1 - ln.disc_pct / 100.0)) AS net_sales FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250101 AND 20251231 GROUP BY i.vnd_no"
+  },
+  {
+    "id": "lr06", "category": "soft delete", "question": "How many units of the Four-Season Expedition Tent were sold in completed orders?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT SUM(ln.qty) AS units FROM so_ln AS ln JOIN so_hdr AS h ON h.so_no = ln.so_no JOIN cust_mst AS c ON c.cust_no = h.cust_no JOIN itm_mst AS i ON i.itm_no = ln.itm_no WHERE h.sts = 'C' AND c.del_flg = 'N' AND i.itm_desc = 'Four-Season Expedition Tent'"
+  },
+  {
+    "id": "lr07", "category": "control", "question": "How many orders were cancelled in 2025?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS orders FROM so_hdr AS h JOIN cust_mst AS c ON c.cust_no = h.cust_no WHERE h.sts = 'X' AND c.del_flg = 'N' AND h.so_dt BETWEEN 20250101 AND 20251231"
+  },
+  {
+    "id": "lr08", "category": "control", "question": "How many items does each vendor supply?",
+    "expected": "answer", "ordered": false,
+    "gold_sql": "SELECT v.vnd_nm AS vendor, COUNT(*) AS items FROM itm_mst AS i JOIN vnd_mst AS v ON v.vnd_no = i.vnd_no GROUP BY v.vnd_no, v.vnd_nm"
+  },
+  {
+    "id": "lr09", "category": "unanswerable", "question": "What is the average shipping cost per order?",
+    "expected": "unanswerable", "ordered": false, "gold_sql": null
+  }
+]
