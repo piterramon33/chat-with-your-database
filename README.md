@@ -256,10 +256,26 @@ questions were written, checked against the store and scored *before* the change
 after it. Six of those nine answerable questions change if the test accounts are counted; the other
 three are controls. They went from 7/9 to 9/9.
 
-**What still fails.** l04 (units per vendor): the customer table and its rule were in the prompt, and
-the model still did not apply the rule to a question that does not mention customers. That is a
-different failure, following a rule the question does not ask about, and it is left unfixed rather
-than tuned against the same questions. One more caveat: l12's gold answer was loosened after the
+**The failure that remained, and a second fix.** After the retrieval fix, l04 (units per vendor)
+still failed: the customer table and its rule were now in the prompt, and the model sometimes did
+not apply a rule the question never mentions. Asked three times, it got l04 right once. Tables can
+now declare business rules (`info={"rules": [...]}`), and the prompt shows the rules of the tables
+it includes in their own `<rules>` block, with an instruction to apply them even when the question
+does not mention them, instead of leaving them inside a column description. The store declares no
+rules, so its prompt is unchanged byte for byte (a test checks this). This was measured the same
+way: a second set of 9 unseen legacy questions ([eval/legacy_holdout2.json](eval/legacy_holdout2.json),
+6 affected by the test accounts, 2 controls) was written and scored first.
+
+| Gemini, one run each unless noted | Before the rules block | With the rules block |
+| --- | --- | --- |
+| l04, asked 3 times | 1/3 | **3/3** |
+| 21 legacy questions | 17/18, 3/3 declined | **18/18**, 3/3 declined |
+| 10 unseen legacy questions (first set) | 9/9, 1/1 declined | 9/9, 1/1 declined |
+| 9 unseen legacy questions (second set) | 8/8, 1/1 declined | 8/8, 1/1 declined |
+
+Both unseen sets were already at 100% before this change, so they only show that it broke nothing;
+the evidence that it helps is l04, three runs out of three against one out of three, which is a small
+sample. One more caveat: l12's gold answer was loosened after the
 first run to score the margin values only, because answering per group code (`APP`) instead of per
 group name (`Apparel`) is a fair reading of "for each item group"; it did not change that run's score.
 
@@ -354,6 +370,7 @@ eval/
   hard.json                18 harder unseen questions (window functions, anti-joins, traps)
   legacy.json              21 questions for the messy legacy database (CHATDB_DATASET=legacy)
   legacy_holdout.json      10 unseen legacy questions, used only to check changes
+  legacy_holdout2.json     9 more unseen legacy questions, written before the rules block
   unsafe.json              adversarial SQL, safe look-alikes, and plain-language write requests
 tests/                     pytest suite (no network, no API key)
 ```
