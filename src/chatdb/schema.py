@@ -183,6 +183,7 @@ class TableInfo:
     description: str
     columns: tuple[ColumnInfo, ...]
     companions: tuple[str, ...] = ()  # tables that must always be sent to the model with this one
+    rules: tuple[str, ...] = ()  # business rules shown to the model in their own block, not only in the description
 
     @property
     def foreign_tables(self) -> tuple[str, ...]:
@@ -238,6 +239,7 @@ def describe(md: MetaData = metadata) -> dict[str, TableInfo]:
             description=table.comment or "",
             columns=tuple(columns),
             companions=tuple(table.info.get("companions", ())),
+            rules=tuple(table.info.get("rules", ())),
         )
     return out
 

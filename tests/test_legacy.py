@@ -194,6 +194,22 @@ def test_order_questions_always_bring_the_customer_table(legacy, question):
         assert "cust_mst" in names
 
 
+def test_legacy_prompt_shows_the_soft_delete_rule(legacy):
+    from chatdb.generation import build_sql_prompt
+
+    question = "How many units has each vendor sold in completed orders?"
+    prompt = build_sql_prompt(question, legacy.retriever.retrieve(question), "", [])
+    assert "<rules>" in prompt and "- cust_mst: Accounts with del_flg = 'Y'" in prompt
+
+
+def test_store_prompt_has_no_rules_block(components):
+    """The store declares no rules, so its prompt is exactly what earlier evals measured."""
+    from chatdb.generation import build_sql_prompt
+
+    for question in ("What is the total revenue for each product category?", "How many customers do we have?"):
+        assert "<rules>" not in build_sql_prompt(question, components.retriever.retrieve(question), "", [])
+
+
 def test_store_dataset_is_unchanged(components):
     # The default dataset still points at the clean store schema and questions.
     assert set(components.tables) == {"customers", "suppliers", "categories", "products", "orders", "order_items", "reviews"}

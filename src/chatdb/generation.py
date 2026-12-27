@@ -137,6 +137,14 @@ def build_sql_prompt(question: str, context: RetrievedContext, overview: str, fa
             "whose columns are not detailed above, set answerable to false and name that table in "
             f"reason; you will then be shown the complete schema.\n{overview}\n</all_tables>"
         )
+    rules = [f"- {table.name}: {rule}" for table in context.tables for rule in table.rules]
+    if rules:
+        # Rules written only in a table description were sometimes ignored when the question did not
+        # mention that table, so they get their own block.
+        parts.append(
+            "<rules>\nBusiness rules for these tables. Apply every rule that concerns data your query "
+            "reads, even when the question does not mention it.\n" + "\n".join(rules) + "\n</rules>"
+        )
     if context.examples:
         examples = "\n\n".join(f"Question: {e.question}\nSQL: {e.sql}" for e in context.examples)
         parts.append(

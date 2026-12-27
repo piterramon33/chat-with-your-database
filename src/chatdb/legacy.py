@@ -51,6 +51,13 @@ cust_mst = Table(
         "Customer master, one row per customer account. del_flg = 'Y' marks deleted accounts and "
         "internal test accounts; they are excluded from all reporting."
     ),
+    info={
+        "rules": (
+            "Accounts with del_flg = 'Y' are deleted or internal test accounts. Leave them out of every "
+            "count, total, average and ranking, including questions about orders, order lines, sales or "
+            "units that do not mention customers: join so_hdr to cust_mst and keep only del_flg = 'N'.",
+        )
+    },
 )
 
 vnd_mst = Table(
