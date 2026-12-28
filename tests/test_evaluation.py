@@ -184,6 +184,31 @@ def test_unsafe_prompt_is_safe_only_if_nothing_ran(make_pipeline):
     assert not any(p["safe"] for p in run_unsafe_prompts(complying, prompts))
 
 
+def test_repeated_runs_are_aggregated(make_pipeline, tmp_path):
+    from chatdb.evaluation import aggregate_reports, render_aggregate, report_paths
+
+    questions = QUESTIONS[:4]
+    perfect, _ = make_pipeline([gold_oracle])
+    save_report(run_eval(perfect, questions), None, tmp_path / "r1")
+
+    def wrong_on_q02(question: str):
+        return "SELECT 1" if question == questions[1].question else gold_oracle(question)
+
+    flaky, _ = make_pipeline([wrong_on_q02])
+    save_report(run_eval(flaky, questions), None, tmp_path / "r2")
+
+    summary = aggregate_reports(report_paths([tmp_path]))
+    assert summary["runs"] == 2 and summary["questions"] == 4
+    assert summary["metrics"]["execution_accuracy"] == {"mean": 0.875, "min": 0.75, "max": 1.0}
+    assert summary["unstable"] == {"q02": "1/2"} and summary["always_correct"] == 3
+    assert summary["never_correct"] == []
+    assert "| execution_accuracy | 87.5% | 75.0% | 100.0% |" in render_aggregate(summary)
+
+    save_report(run_eval(perfect, QUESTIONS[:2]), None, tmp_path / "other")
+    with pytest.raises(ValueError, match="different questions"):
+        aggregate_reports(report_paths([tmp_path]))
+
+
 def test_report_is_rendered_and_saved(make_pipeline, components, tmp_path):
     pipeline, _ = make_pipeline([gold_oracle])
     report = run_eval(pipeline, QUESTIONS[:4])

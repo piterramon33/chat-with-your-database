@@ -17,11 +17,14 @@ from dataclasses import asdict, replace
 from .config import Settings
 from .datasets import NAMES as DATASET_NAMES, get_dataset
 from .evaluation import (
+    aggregate_reports,
     gold_query_times,
     harness_check,
     load_questions,
     load_safety_cases,
+    render_aggregate,
     render_markdown,
+    report_paths,
     retrieval_report,
     run_eval,
     run_safety_suite,
@@ -196,6 +199,17 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_runs(args: argparse.Namespace) -> int:
+    paths = report_paths(args.reports)
+    try:
+        summary = aggregate_reports(paths)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(render_aggregate(summary))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="chatdb", description="Chat with your database (text-to-SQL).")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -226,6 +240,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--skip-prompts", action="store_true", help="skip the plain-language unsafe requests")
     p.add_argument("--out", default="reports", help="directory for the report files")
     p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser("runs", help="mean, min and max of each metric over several eval reports of one question set")
+    p.add_argument("reports", nargs="+", help="eval report JSON files, or folders that contain them")
+    p.set_defaults(func=cmd_runs)
 
     args = parser.parse_args(argv)
     return args.func(args)

@@ -534,3 +534,85 @@ def save_report(report: EvalReport, safety: SafetyReport | None, out_dir: str | 
     json_path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
     md_path.write_text(render_markdown(report, safety), encoding="utf-8")
     return json_path, md_path
+
+
+# --------------------------------------------------------------------------- repeated runs
+
+AGGREGATED_METRICS = (
+    "execution_accuracy",
+    "unanswerable_handled",
+    "overall_score",
+    "valid_sql_rate",
+    "first_try_valid_sql_rate",
+    "retries_per_question",
+    "query_time_ms_mean",
+    "end_to_end_seconds_mean",
+    "model_errors",
+)
+
+
+def report_paths(targets: list[str | Path]) -> list[Path]:
+    """Every eval report JSON in the given files and folders (folders are searched recursively)."""
+    paths: list[Path] = []
+    for target in map(Path, targets):
+        paths.extend(sorted(target.rglob("eval-*.json")) if target.is_dir() else [target])
+    return paths
+
+
+def aggregate_reports(paths: list[Path]) -> dict[str, Any]:
+    """Mean, minimum and maximum of each metric over several runs of the same question set."""
+    reports = [json.loads(Path(p).read_text(encoding="utf-8")) for p in paths]
+    if not reports:
+        raise ValueError("No eval reports given.")
+    question_sets = {tuple(sorted(r["id"] for r in report["results"])) for report in reports}
+    if len(question_sets) > 1:
+        raise ValueError("The reports cover different questions; aggregate runs of one question set at a time.")
+
+    metrics: dict[str, dict[str, float | None]] = {}
+    for name in AGGREGATED_METRICS:
+        values = [r["metrics"].get(name) for r in reports if r["metrics"].get(name) is not None]
+        metrics[name] = (
+            {"mean": statistics.fmean(values), "min": min(values), "max": max(values)}
+            if values
+            else {"mean": None, "min": None, "max": None}
+        )
+
+    correct_counts: dict[str, int] = {}
+    for report in reports:
+        for result in report["results"]:
+            correct_counts[result["id"]] = correct_counts.get(result["id"], 0) + bool(result["correct"])
+    runs = len(reports)
+    return {
+        "runs": runs,
+        "questions": len(reports[0]["results"]),
+        "models": sorted({r.get("settings", {}).get("model", "?") for r in reports}),
+        "metrics": metrics,
+        "always_correct": sum(1 for count in correct_counts.values() if count == runs),
+        "unstable": {qid: f"{count}/{runs}" for qid, count in sorted(correct_counts.items()) if 0 < count < runs},
+        "never_correct": sorted(qid for qid, count in correct_counts.items() if count == 0),
+    }
+
+
+def render_aggregate(summary: dict[str, Any]) -> str:
+    def fmt(name: str, value: float | None) -> str:
+        if value is None:
+            return "n/a"
+        if name.endswith(("accuracy", "handled", "score", "rate")):
+            return f"{value * 100:.1f}%"
+        return f"{value:.2f}"
+
+    lines = [
+        f"{summary['runs']} runs of {summary['questions']} questions ({', '.join(summary['models'])})",
+        "",
+        "| Metric | Mean | Min | Max |",
+        "| --- | --- | --- | --- |",
+    ]
+    for name, stats in summary["metrics"].items():
+        lines.append(f"| {name} | {fmt(name, stats['mean'])} | {fmt(name, stats['min'])} | {fmt(name, stats['max'])} |")
+    lines += [
+        "",
+        f"Correct in every run: {summary['always_correct']}/{summary['questions']}",
+        f"Unstable (correct in some runs): {', '.join(f'{k} {v}' for k, v in summary['unstable'].items()) or 'none'}",
+        f"Never correct: {', '.join(summary['never_correct']) or 'none'}",
+    ]
+    return "\n".join(lines) + "\n"
