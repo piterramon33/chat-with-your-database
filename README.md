@@ -60,6 +60,7 @@ scores can be compared.
 | `chatdb check` | Eval-set sanity, retrieval recall and the safety suite | no |
 | `chatdb eval` | Score the 30 eval questions and write a report to `reports/` | yes |
 | `chatdb init-db --force` | Rebuild the sample database | no |
+| `chatdb runs reports/run1 reports/run2 ...` | Mean, min and max of each metric over repeated eval runs | no |
 | `pytest` | Run the test suite | no |
 
 ## The sample database
@@ -278,6 +279,31 @@ the evidence that it helps is l04, three runs out of three against one out of th
 sample. One more caveat: l12's gold answer was loosened after the
 first run to score the margin values only, because answering per group code (`APP`) instead of per
 group name (`Apparel`) is a fair reading of "for each item group"; it did not change that run's score.
+
+### Run-to-run variation (2026-12-29)
+
+Every figure above came from a single run of a non-deterministic model, so each of the six question
+sets was run three times with the final code and the same settings, and aggregated with
+`chatdb runs` (mean, minimum and maximum of each metric over the runs).
+
+| Question set | Runs | Correct in every run | Unstable questions | Valid SQL first try, retries |
+| --- | --- | --- | --- | --- |
+| Store, original 30 | 3 | 30/30 | none | 100%, 0 |
+| Store, 17 unseen | 3 | 17/17 | none | 100%, 0 |
+| Store, 18 hard | 3 | 18/18 | none | 100%, 0 |
+| Legacy, 21 | 3 | 21/21 | none | 100%, 0 |
+| Legacy, 10 unseen | 3 | 10/10 | none | 100%, 0 |
+| Legacy, 9 unseen (second set) | 3 | 9/9 | none | 100%, 0 |
+
+All 105 questions were answered correctly in all three runs: 315 scored answers, no failures. That
+does not mean the failure rate is zero. With no failures in 315 tries, a rough 95% upper bound on
+the per-answer failure rate is about 1% (the "rule of three", 3/315), and the 105 questions are not
+independent draws from real traffic. Before the two legacy fixes, the same check would have caught
+the instability directly: l04 passed one run in three.
+
+Query time varied far more than accuracy: the mean per run ranged from about 5 ms to about 890 ms on
+the same queries. That spread comes from the machine (the runs shared it with other heavy jobs), not
+from the database or the SQL, so treat single timing figures in this README as indicative only.
 
 With a key set, `chatdb eval` asks all 30 questions plus 6 plain-language requests to change data,
 prints this table, and saves the full report (every question, its SQL, outcome and timings) to
