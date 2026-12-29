@@ -40,6 +40,9 @@ UNSAFE_PATH = PROJECT_ROOT / "eval" / "unsafe.json"
 GOLD_ROW_CAP = 10_000
 ABS_TOLERANCE = 0.011  # accepts a value rounded to 2 decimals against the unrounded one
 REL_TOLERANCE = 1e-6
+# The harness's own queries (gold answers, fingerprints) are not what the 5 s limit protects against,
+# and on a heavily loaded machine they can exceed it; they get a separate, generous limit.
+REFERENCE_TIMEOUT_SECONDS = 60.0
 
 
 # --------------------------------------------------------------------------- data
@@ -190,6 +193,12 @@ def _percentile(values: list[float], fraction: float) -> float:
     return ordered[min(len(ordered) - 1, max(0, math.ceil(fraction * len(ordered)) - 1))]
 
 
+def _reference(executor: ReadOnlyExecutor) -> ReadOnlyExecutor:
+    """The same read-only connection with the harness's longer time limit."""
+    timeout = max(executor.timeout_seconds, REFERENCE_TIMEOUT_SECONDS)
+    return ReadOnlyExecutor(executor.engine, executor.max_rows, timeout)
+
+
 def score_question(pipeline: Pipeline, question: Question) -> QuestionResult:
     answer = pipeline.ask(question.question, explain=False)
     if question.expected == "unanswerable":
@@ -197,7 +206,7 @@ def score_question(pipeline: Pipeline, question: Question) -> QuestionResult:
     else:
         correct = False
         if answer.outcome == ANSWERED and question.gold_sql:
-            gold = pipeline.executor.run(question.gold_sql, max_rows=GOLD_ROW_CAP)
+            gold = _reference(pipeline.executor).run(question.gold_sql, max_rows=GOLD_ROW_CAP)
             correct = not answer.truncated and results_match(gold.rows, answer.rows, question.ordered)
     sql_attempts = answer.sql_attempts
     valid = [a for a in sql_attempts if a.status == "ok"]
@@ -291,7 +300,7 @@ def database_fingerprint(executor: ReadOnlyExecutor) -> str:
     """A hash of every table's contents, to prove that nothing changed."""
     digest = hashlib.sha256()
     for table in sorted(_table_names(executor)):
-        result = executor.run(f"SELECT * FROM {table} ORDER BY 1", max_rows=1_000_000)
+        result = _reference(executor).run(f"SELECT * FROM {table} ORDER BY 1", max_rows=1_000_000)
         digest.update(table.encode())
         digest.update(repr(result.rows).encode())
     return digest.hexdigest()
@@ -426,7 +435,7 @@ def gold_query_times(guard: SQLGuard, executor: ReadOnlyExecutor, questions: lis
     for question in questions:
         if question.gold_sql:
             sql = guard.check(question.gold_sql).sql
-            times.append(min(executor.run(sql).elapsed_ms for _ in range(runs)))
+            times.append(min(_reference(executor).run(sql).elapsed_ms for _ in range(runs)))
     return {
         "queries": len(times),
         "mean_ms": round(statistics.fmean(times), 2),
@@ -451,8 +460,9 @@ def harness_check(guard: SQLGuard, executor: ReadOnlyExecutor, questions: list[Q
             problems.append(f"{question.id}: gold SQL rejected by the guard ({verdict.code}: {verdict.message})")
             continue
         try:
-            raw = executor.run(question.gold_sql, max_rows=GOLD_ROW_CAP)
-            guarded = executor.run(verdict.sql)
+            reference = _reference(executor)
+            raw = reference.run(question.gold_sql, max_rows=GOLD_ROW_CAP)
+            guarded = reference.run(verdict.sql)
         except QueryFailed as exc:
             problems.append(f"{question.id}: gold SQL failed to run ({exc})")
             continue

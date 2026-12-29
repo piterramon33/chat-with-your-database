@@ -87,6 +87,16 @@ def test_eval_set_has_30_questions_with_unique_ids():
     assert sum(q.expected == "unanswerable" for q in QUESTIONS) == 5
 
 
+def test_harness_queries_are_not_bound_by_the_model_time_limit(components, db_path):
+    """A loaded machine must not turn the harness's own gold queries into false problems."""
+    from chatdb.executor import QueryTimeout, ReadOnlyExecutor
+
+    hurried = ReadOnlyExecutor.for_sqlite(db_path, max_rows=200, timeout_seconds=1e-9)
+    with pytest.raises(QueryTimeout):
+        hurried.run(QUESTIONS[6].gold_sql)  # the model's limit still applies to ordinary runs
+    assert harness_check(components.guard, hurried, QUESTIONS) == []
+
+
 def test_every_gold_query_is_usable(components):
     assert harness_check(components.guard, components.executor, QUESTIONS) == []
 
