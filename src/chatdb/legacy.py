@@ -22,7 +22,7 @@ import random
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import Column, Float, ForeignKey, Integer, MetaData, String, Table, create_engine
+from sqlalchemy import Column, Engine, Float, ForeignKey, Integer, MetaData, String, Table, create_engine
 
 from . import seed
 
@@ -357,13 +357,18 @@ def build_sqlite(path: str | Path, seed_value: int = seed.SEED) -> dict[str, int
     path.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(f"sqlite:///{path.as_posix()}")
     try:
-        rows = build_rows(seed_value)
-        metadata.drop_all(engine)
-        metadata.create_all(engine)
-        with engine.begin() as conn:
-            for table in metadata.sorted_tables:
-                if rows[table.name]:
-                    conn.execute(table.insert(), rows[table.name])
-        return {name: len(r) for name, r in rows.items()}
+        return populate(engine, seed_value)
     finally:
         engine.dispose()
+
+
+def populate(engine: Engine, seed_value: int = seed.SEED) -> dict[str, int]:
+    """Drop and recreate the legacy tables in any database, then insert the rows. Returns row counts."""
+    rows = build_rows(seed_value)
+    metadata.drop_all(engine)
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        for table in metadata.sorted_tables:
+            if rows[table.name]:
+                conn.execute(table.insert(), rows[table.name])
+    return {name: len(r) for name, r in rows.items()}

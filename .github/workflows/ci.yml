@@ -26,3 +26,34 @@ jobs:
         run: pytest
       - name: Offline checks (eval-set sanity, retrieval recall, safety suite)
         run: chatdb check
+
+  postgres:
+    # The same samples on a real PostgreSQL server: gold answers, examples, guard, read-only
+    # connection, a SELECT-only role and the timeout (tests/test_postgres.py).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CHATDB_TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: pip install -e ".[dev,postgres]"
+      - name: PostgreSQL tests
+        run: pytest tests/test_postgres.py -v -rs
+      - name: Safety suite and eval-set checks against PostgreSQL
+        env:
+          CHATDB_DATABASE_URL: postgresql+psycopg://chatdb_reader:reader-only@localhost:5432/chatdb_store
+        run: chatdb check

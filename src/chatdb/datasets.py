@@ -16,7 +16,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Callable
 
-from sqlalchemy import MetaData
+from sqlalchemy import Engine, MetaData
 
 from .config import PROJECT_ROOT
 
@@ -29,6 +29,7 @@ class Dataset:
     title: str  # shown in the app, e.g. "Sample store data"
     metadata: MetaData  # tables and columns, with their descriptions as comments
     build: Callable[[Path], dict[str, int]]  # creates the SQLite file and returns row counts
+    populate: Callable[[Engine], dict[str, int]]  # loads the same rows into any database, e.g. PostgreSQL
     db_path: Path
     examples_path: Path
     questions_path: Path
@@ -45,6 +46,7 @@ def _store() -> Dataset:
         title="Sample store data",
         metadata=schema.metadata,
         build=seed.build_sqlite,
+        populate=seed.populate,
         db_path=PROJECT_ROOT / "data" / "store.db",
         examples_path=Path(str(resources.files("chatdb").joinpath("data/examples.json"))),
         questions_path=EVAL_DIR / "questions.json",
@@ -60,6 +62,7 @@ def _legacy() -> Dataset:
         title="Legacy ERP data",
         metadata=legacy.metadata,
         build=legacy.build_sqlite,
+        populate=legacy.populate,
         db_path=PROJECT_ROOT / "data" / "legacy.db",
         examples_path=Path(str(resources.files("chatdb").joinpath("data/examples_legacy.json"))),
         questions_path=EVAL_DIR / "legacy.json",

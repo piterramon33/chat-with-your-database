@@ -27,6 +27,7 @@ import numpy as np
 import sqlglot
 from sqlglot import exp
 
+from .dialects import translate
 from .embeddings import Embedder, HashingEmbedder
 from .schema import TableInfo
 
@@ -102,7 +103,7 @@ def load_examples(path: str | Path | None = None, dialect: str = "sqlite") -> li
         sql = item["sql"]
         tables = tables_in_sql(sql, EXAMPLES_DIALECT)
         if dialect != EXAMPLES_DIALECT:
-            sql = sqlglot.transpile(sql, read=EXAMPLES_DIALECT, write=dialect)[0]
+            sql = translate(sql, dialect)
         examples.append(Example(item["question"], sql, tables))
     return examples
 

@@ -62,6 +62,8 @@ def _safety_components(settings: Settings, components):
 
 def cmd_init_db(args: argparse.Namespace) -> int:
     dataset = get_dataset(args.dataset or Settings.from_env().dataset)
+    if args.url:
+        return _load_into(dataset, args.url)
     if dataset.db_path.exists() and not args.force:
         print(f"{dataset.db_path} already exists. Use --force to rebuild it.")
         return 0
@@ -69,6 +71,30 @@ def cmd_init_db(args: argparse.Namespace) -> int:
     print(f"Created {dataset.db_path}")
     for table, count in counts.items():
         print(f"  {table:<12} {count:>6} rows")
+    return 0
+
+
+def _load_into(dataset, url: str) -> int:
+    """Load a sample into another database, such as PostgreSQL, with a role that may create tables."""
+    from sqlalchemy import create_engine
+
+    engine = create_engine(url)
+    try:
+        counts = dataset.populate(engine)
+    finally:
+        engine.dispose()
+    print(f"Loaded the {dataset.name} sample into {engine.url.render_as_string(hide_password=True)}")
+    for table, count in counts.items():
+        print(f"  {table:<12} {count:>6} rows")
+    database = engine.url.database
+    print(
+        "\nGive the assistant a role that can only read, for example:\n"
+        f"  CREATE ROLE chatdb_reader LOGIN PASSWORD '...';\n"
+        f"  GRANT CONNECT ON DATABASE {database} TO chatdb_reader;\n"
+        "  GRANT USAGE ON SCHEMA public TO chatdb_reader;\n"
+        "  GRANT SELECT ON ALL TABLES IN SCHEMA public TO chatdb_reader;\n"
+        f"then set CHATDB_DATABASE_URL to that role's URL and CHATDB_DATASET={dataset.name}."
+    )
     return 0
 
 
@@ -217,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("init-db", help="create a sample SQLite database")
     p.add_argument("--force", action="store_true", help="rebuild it if it already exists")
     p.add_argument("--dataset", choices=DATASET_NAMES, default=None, help="which sample (default: CHATDB_DATASET or store)")
+    p.add_argument("--url", default=None, help="load the sample into this database (e.g. PostgreSQL) instead of SQLite")
     p.set_defaults(func=cmd_init_db)
 
     p = sub.add_parser("ask", help="answer one question")

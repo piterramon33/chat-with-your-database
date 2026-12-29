@@ -7,7 +7,8 @@ refuse it:
 * SQLite: the file is opened with ``mode=ro`` and ``PRAGMA query_only = ON``, and
   an authorizer callback denies every operation that is not a read (so PRAGMA,
   ATTACH and transaction statements are refused too).
-* PostgreSQL: every query runs inside ``SET TRANSACTION READ ONLY``. Use a
+* PostgreSQL: every query runs inside ``SET TRANSACTION READ ONLY``, and is sent
+  so that the server accepts exactly one statement (see ``_fetch_postgres``). Use a
   database role that only has ``SELECT`` privileges as well (see the README).
 
 Every query is also capped at ``max_rows`` rows and cancelled after
@@ -120,14 +121,17 @@ class ReadOnlyExecutor:
         try:
             with self.engine.connect() as connection:
                 self._restrict(connection)
-                cursor = connection.exec_driver_sql(sql)
-                if not cursor.returns_rows:
-                    raise QueryFailed("The statement did not return rows; only SELECT queries are supported.")
-                columns = list(cursor.keys())
-                fetched = cursor.fetchmany(limit + 1)
+                if self.backend == "postgresql":
+                    columns, fetched = _fetch_postgres(connection, sql, limit + 1)
+                else:
+                    cursor = connection.exec_driver_sql(sql)
+                    if not cursor.returns_rows:
+                        raise QueryFailed(NO_ROWS)
+                    columns = list(cursor.keys())
+                    fetched = cursor.fetchmany(limit + 1)
         except QueryFailed:
             raise
-        except SQLAlchemyError as exc:
+        except (SQLAlchemyError, *self._driver_errors) as exc:
             message = _clean(exc)
             if "interrupted" in message.lower() or "statement timeout" in message.lower():
                 raise QueryTimeout(f"The query was cancelled after {self.timeout_seconds:g} seconds.") from exc
@@ -139,6 +143,13 @@ class ReadOnlyExecutor:
             truncated=len(fetched) > limit,
             elapsed_ms=elapsed_ms,
         )
+
+    @property
+    def _driver_errors(self) -> tuple[type[BaseException], ...]:
+        """The database driver's own error class, raised by statements sent past SQLAlchemy."""
+        dialect = self.engine.dialect
+        error = getattr(getattr(dialect, "loaded_dbapi", None) or getattr(dialect, "dbapi", None), "Error", None)
+        return (error,) if isinstance(error, type) else ()
 
     def _restrict(self, connection) -> None:
         """Apply the per-query read-only setting and timeout."""
@@ -152,7 +163,26 @@ class ReadOnlyExecutor:
             connection.exec_driver_sql(f"SET LOCAL statement_timeout = {int(self.timeout_seconds * 1000)}")
 
 
-def _clean(exc: SQLAlchemyError) -> str:
+NO_ROWS = "The statement did not return rows; only SELECT queries are supported."
+
+
+def _fetch_postgres(connection, sql: str, size: int) -> tuple[list[str], list[tuple[Any, ...]]]:
+    """Run ``sql`` as exactly one statement and fetch up to ``size`` rows.
+
+    Without parameters psycopg sends a query with PostgreSQL's simple protocol, which runs every
+    statement of a semicolon-separated string. ``SET TRANSACTION READ WRITE; DELETE ...`` or
+    ``COMMIT; DELETE ...`` would then leave the read-only transaction. Asking for binary results
+    makes psycopg use the extended protocol, which accepts a single statement only.
+    """
+    raw = connection.connection.dbapi_connection
+    with raw.cursor(binary=True) as cursor:
+        cursor.execute(sql)
+        if cursor.description is None:
+            raise QueryFailed(NO_ROWS)
+        return [column.name for column in cursor.description], cursor.fetchmany(size)
+
+
+def _clean(exc: BaseException) -> str:
     """The driver's own error message, without SQLAlchemy's SQL echo and documentation link."""
     original = getattr(exc, "orig", None)
     text = str(original if original is not None else exc).strip()

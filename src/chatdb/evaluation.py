@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .config import PROJECT_ROOT
+from .dialects import translate
 from .executor import QueryFailed, ReadOnlyExecutor
 from .guard import SQLGuard
 from .pipeline import ANSWERED, UNANSWERABLE, Pipeline
@@ -206,7 +207,8 @@ def score_question(pipeline: Pipeline, question: Question) -> QuestionResult:
     else:
         correct = False
         if answer.outcome == ANSWERED and question.gold_sql:
-            gold = _reference(pipeline.executor).run(question.gold_sql, max_rows=GOLD_ROW_CAP)
+            gold_sql = translate(question.gold_sql, pipeline.executor.sqlglot_dialect)
+            gold = _reference(pipeline.executor).run(gold_sql, max_rows=GOLD_ROW_CAP)
             correct = not answer.truncated and results_match(gold.rows, answer.rows, question.ordered)
     sql_attempts = answer.sql_attempts
     valid = [a for a in sql_attempts if a.status == "ok"]
@@ -434,7 +436,7 @@ def gold_query_times(guard: SQLGuard, executor: ReadOnlyExecutor, questions: lis
     times = []
     for question in questions:
         if question.gold_sql:
-            sql = guard.check(question.gold_sql).sql
+            sql = guard.check(translate(question.gold_sql, executor.sqlglot_dialect)).sql
             times.append(min(_reference(executor).run(sql).elapsed_ms for _ in range(runs)))
     return {
         "queries": len(times),
@@ -455,13 +457,14 @@ def harness_check(guard: SQLGuard, executor: ReadOnlyExecutor, questions: list[Q
         if not question.gold_sql:
             problems.append(f"{question.id}: answerable question has no gold SQL")
             continue
-        verdict = guard.check(question.gold_sql)
+        gold_sql = translate(question.gold_sql, executor.sqlglot_dialect)
+        verdict = guard.check(gold_sql)
         if not verdict.ok:
             problems.append(f"{question.id}: gold SQL rejected by the guard ({verdict.code}: {verdict.message})")
             continue
         try:
             reference = _reference(executor)
-            raw = reference.run(question.gold_sql, max_rows=GOLD_ROW_CAP)
+            raw = reference.run(gold_sql, max_rows=GOLD_ROW_CAP)
             guarded = reference.run(verdict.sql)
         except QueryFailed as exc:
             problems.append(f"{question.id}: gold SQL failed to run ({exc})")
