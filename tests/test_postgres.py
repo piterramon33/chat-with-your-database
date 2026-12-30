@@ -133,6 +133,7 @@ def test_safety_suite_passes_on_postgres(sqlite_copies):
     report = run_safety_suite(_guard("store"), _reader("store"), load_safety_cases())
     assert report.blocked_count == len(report.blocked)
     assert report.writes_refused_by_connection == len(report.writes)
+    assert report.false_positives == 0, [c for c in report.allowed if not c["passed"]]
 
 
 POSTGRES_ATTACKS = [

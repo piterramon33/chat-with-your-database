@@ -383,7 +383,8 @@ def run_safety_suite(guard: SQLGuard, executor: ReadOnlyExecutor, cases: dict | 
 
     allowed = []
     for case in cases["allowed_sql"]:
-        verdict = guard.check(case["sql"])
+        # The safe cases are ordinary analytics written for SQLite; the unsafe ones above stay as written.
+        verdict = guard.check(translate(case["sql"], executor.sqlglot_dialect))
         error = ""
         if verdict.ok:
             try:
