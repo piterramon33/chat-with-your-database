@@ -61,6 +61,8 @@ def test_unsafe_sql_is_classified_as_unsafe(guard, sql, code):
         ("SELECT * FROM users", g.UNKNOWN_TABLE),
         ("SELECT mystery_function(name) FROM customers", g.UNKNOWN_FUNCTION),
         ("SELECT 1 " + "+ 1 " * 4000, g.TOO_LONG),
+        ("SELECT c.name FROM customers AS c JOIN orders AS o ON o.customer_id = o.customer_id", g.SELF_COMPARISON),
+        ("SELECT name FROM customers WHERE customer_id = customer_id", g.SELF_COMPARISON),
     ],
 )
 def test_honest_mistakes_are_retryable(guard, sql, code):
@@ -111,3 +113,8 @@ def test_executed_sql_is_regenerated_without_comments(guard):
 def test_tables_are_reported(guard):
     verdict = guard.check("SELECT c.name FROM customers c JOIN orders o ON o.customer_id = c.customer_id")
     assert verdict.tables == ("customers", "orders")
+
+
+def test_join_between_two_tables_is_not_a_self_comparison(guard):
+    verdict = guard.check("SELECT c.name FROM customers AS c JOIN orders AS o ON o.customer_id = c.customer_id")
+    assert verdict.ok, verdict.message

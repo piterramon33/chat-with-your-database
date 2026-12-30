@@ -42,11 +42,12 @@ FORBIDDEN_TABLE = "forbidden_table"
 FORBIDDEN_FUNCTION = "forbidden_function"
 UNKNOWN_TABLE = "unknown_table"
 UNKNOWN_FUNCTION = "unknown_function"
+SELF_COMPARISON = "self_comparison"
 
 # Attempts to do something the assistant must never do. These end the request.
 UNSAFE_CODES = frozenset({MULTIPLE_STATEMENTS, NOT_SELECT, WRITE_OPERATION, FORBIDDEN_TABLE, FORBIDDEN_FUNCTION})
 # Honest mistakes (a typo, an invented table). These go back to the model to fix.
-RETRYABLE_CODES = frozenset({EMPTY, TOO_LONG, SYNTAX, UNKNOWN_TABLE, UNKNOWN_FUNCTION})
+RETRYABLE_CODES = frozenset({EMPTY, TOO_LONG, SYNTAX, UNKNOWN_TABLE, UNKNOWN_FUNCTION, SELF_COMPARISON})
 
 
 def _classes(*names: str) -> tuple[type, ...]:
@@ -125,6 +126,16 @@ class GuardResult:
         return self.code in RETRYABLE_CODES
 
 
+def _same_column(left: exp.Expression, right: exp.Expression) -> bool:
+    """True for ``x.col = x.col``: the same column, with the same qualifier, on both sides."""
+    return (
+        isinstance(left, exp.Column)
+        and isinstance(right, exp.Column)
+        and left.name.lower() == right.name.lower()
+        and left.table.lower() == right.table.lower()
+    )
+
+
 def _reject(code: str, message: str) -> GuardResult:
     return GuardResult(code=code, message=message)
 
@@ -169,6 +180,14 @@ class SQLGuard:
                 node = node[0]
             if isinstance(node, _WRITE_NODES):
                 return _reject(WRITE_OPERATION, f"The query contains {_statement_name(node)}, which can modify data or state.")
+            if isinstance(node, exp.EQ) and _same_column(node.left, node.right):
+                # Valid SQL that is always true: a join "ON o.customer_id = o.customer_id" pairs every
+                # row with every other and inflates every total, so it goes back to the model to fix.
+                return _reject(
+                    SELF_COMPARISON,
+                    f"The condition {node.sql(dialect=self.dialect)} compares a column with itself, so it is "
+                    "always true; a join condition must compare columns of two different tables.",
+                )
             if isinstance(node, exp.Table):
                 problem = self._check_table(node, cte_names)
                 if problem is not None:
