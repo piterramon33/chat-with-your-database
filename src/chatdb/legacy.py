@@ -22,7 +22,7 @@ import random
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import Column, Engine, Float, ForeignKey, Integer, MetaData, String, Table, create_engine
+from sqlalchemy import BigInteger, Column, Engine, Float, ForeignKey, Integer, MetaData, String, Table, create_engine
 
 from . import seed
 
@@ -176,7 +176,7 @@ aud_log = Table(
     Column("tbl_nm", String(30), nullable=False, comment="Table that was changed."),
     Column("rec_id", Integer, nullable=False, comment="Key of the changed record."),
     Column("act_cd", String(1), nullable=False, comment="Action: I = insert, U = update, D = delete."),
-    Column("act_ts", Integer, nullable=False, comment="Timestamp, integer YYYYMMDDHHMMSS."),
+    Column("act_ts", BigInteger, nullable=False, comment="Timestamp, integer YYYYMMDDHHMMSS."),
     Column("usr_id", String(20), nullable=False, comment="User who made the change."),
     comment="Audit trail of record changes.",
 )
