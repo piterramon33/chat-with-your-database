@@ -335,6 +335,42 @@ The example pairs used for retrieval are disjoint from the eval questions, and a
 so the score is not a lookup of memorised answers. They do teach the same conventions (such as the
 revenue formula), which is their purpose.
 
+## PostgreSQL
+
+CI runs both samples on a real PostgreSQL 16 server ([tests/test_postgres.py](tests/test_postgres.py),
+the `postgres` job in [ci.yml](.github/workflows/ci.yml)). It loads each sample, gives the
+assistant a role with `SELECT` only, and checks:
+
+| Check | Result |
+| --- | --- |
+| Gold answers of all 6 question sets (store and legacy), translated from SQLite, against the SQLite result | all equal |
+| Bundled examples run on PostgreSQL | all run |
+| `chatdb check` against PostgreSQL: unsafe statements blocked by the guard | 34/34 |
+| Writes refused by the read-only connection with the guard skipped | 23/23 |
+| Safe queries wrongly blocked | 0/12 |
+| PostgreSQL-only attacks (`pg_read_file`, `dblink`, `COPY ... TO PROGRAM`, `set_config`, a `DELETE` inside a CTE) | all blocked by the guard |
+| Writes sent with an account that may write, guard skipped (`COMMIT; DELETE ...`, `SET TRANSACTION READ WRITE; ...`, `set_config(...)`) | all refused, data unchanged |
+| The `SELECT`-only role writing without the assistant's code | refused (`permission denied`) |
+| A query over the time limit | cancelled |
+
+Running it found four real problems, all fixed:
+
+- **Multiple statements.** Without parameters, psycopg runs every statement of a semicolon-separated
+  string, so `COMMIT; DELETE FROM orders` would have left the read-only transaction. The guard already
+  rejected it; now the connection does too, by asking for binary results, which makes psycopg send one
+  statement only.
+- **Integer size.** The legacy audit timestamp (14 digits) overflowed PostgreSQL's 32-bit `INTEGER`;
+  SQLite's integers are 64-bit, so it never showed. It is a `BIGINT` now.
+- **Translation gaps.** The project's SQL is written for SQLite, and sqlglot left `JULIANDAY`,
+  `ROUND` on floating-point values, booleans stored as 0/1 and `SUBSTR` on numbers broken for
+  PostgreSQL. [dialects.py](src/chatdb/dialects.py) fixes these for the examples the model is shown,
+  the gold answers and the safety suite's safe cases. Without it the model would have been taught SQL
+  that fails on PostgreSQL.
+- **Booleans in the prompt.** On PostgreSQL the model is told that booleans are `TRUE`/`FALSE`, not 1
+  and 0. The SQLite prompt is unchanged.
+
+The accuracy evaluation with the model has not been run on PostgreSQL; the results above are SQLite.
+
 ## Using your own database
 
 1. Describe your tables and columns the way [schema.py](src/chatdb/schema.py) does (SQLAlchemy
@@ -350,9 +386,10 @@ revenue formula), which is their purpose.
    GRANT SELECT ON ALL TABLES IN SCHEMA public TO chatdb_readonly;
    ```
 
-   On PostgreSQL every query also runs inside `SET TRANSACTION READ ONLY` with a `statement_timeout`.
-   **The PostgreSQL path is written but untested:** everything in this repository was run against
-   SQLite only. The role above is what makes it read-only; do not rely on the code alone.
+   On PostgreSQL every query also runs inside `SET TRANSACTION READ ONLY` with a `statement_timeout`,
+   and is sent so that the server accepts exactly one statement. To try it with the samples,
+   `chatdb init-db --url postgresql+psycopg://admin:...@host/db` loads one (`--dataset legacy` for
+   the other) and prints the grants for the read-only role.
 3. Write your own eval questions in the format of [eval/questions.json](eval/questions.json) and run
    `chatdb check` before `chatdb eval`.
 
