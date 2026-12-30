@@ -38,7 +38,8 @@ DIALECT_NOTES = {
     ),
     "postgres": (
         "The database is PostgreSQL. Use EXTRACT, DATE_TRUNC and TO_CHAR for date parts, and cast to "
-        "numeric before dividing when you need a ratio or percentage."
+        "numeric before dividing when you need a ratio or percentage. Boolean columns are true or false, "
+        "not 1 and 0: compare them with TRUE or FALSE, and cast them to integer to count or sum them."
     ),
 }
 
