@@ -5,6 +5,8 @@ produced it. The assistant retrieves the relevant part of the schema and a few e
 asks a language model (Claude, Gemini or any OpenAI-compatible service) to write SQL, validates that
 SQL, and runs it only if it is a safe, read-only query.
 
+![The app answering "Who are our top 5 customers by revenue?" with a plain-English answer, the result table and the SQL it ran](docs/answer.png)
+
 ```
 question
    │
