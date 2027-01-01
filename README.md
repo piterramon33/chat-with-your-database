@@ -107,6 +107,34 @@ the tree, only tables from the schema, and no functions that touch files, load c
 guard fails closed, adds a row limit, and hands back SQL regenerated from the validated tree, so what
 was checked is what runs.
 
+**Joins that multiply rows** (same file). Some SQL is safe, runs and returns a believable number that
+is wrong. Once the safety checks pass, the guard looks at each SELECT (CTEs, subqueries and UNION
+branches separately) for three such mistakes, using the foreign keys declared in the schema:
+
+- *A condition that compares a column with itself*, such as `ON o.customer_id = o.customer_id`. It is
+  always true. Gemini wrote exactly this once, and every customer got the same $686,123.35.
+- *Tables joined with nothing linking them*: a `JOIN` without `ON`, a comma join without a `WHERE`
+  condition, or an `ON` that points at the wrong table. Every row is paired with every row of the other
+  table. Joining a subquery or CTE this way is allowed, because a one-row total is the usual way to
+  compute a share.
+- *Counting a table's rows after joining one of its children*: `COUNT(o.order_id)` or `SUM` over
+  orders after joining `order_items`, or an average of reviews after joining the same product's order
+  lines. Each value is counted once per matching child row. `COUNT(DISTINCT ...)`, `COUNT(*)`, `MIN`,
+  `MAX` and aggregates over the finest table in the join are left alone.
+
+These go back to the model with an explanation, like a syntax error. An unsafe finding anywhere in
+the statement still wins, so a typo next to a forbidden function cannot make the statement look
+fixable. Anything the analysis cannot resolve, such as an unqualified column that two tables share,
+passes, because rejecting a correct query costs a retry and can turn a right answer into a failure.
+
+How they were checked, without spending model calls: every gold query in the six question sets
+passes (a test enforces it), and so do all 389 queries Gemini wrote during the evaluations above (373
+from the question sets and 16 from the follow-up conversations). None of the 12 answers Gemini got
+wrong is caught either: those were wrong filters and a missed business rule, not multiplied rows. So
+far these checks have no observed catch beyond the self-comparison; they are there because these
+are the classic ways a text-to-SQL answer is silently wrong, and the tests show each one caught and
+fixed in one retry.
+
 **Execution** ([executor.py](src/chatdb/executor.py)). A second, independent layer: the SQLite file
 is opened with `mode=ro` and `PRAGMA query_only`, and a SQLite authorizer callback denies every
 operation that is not a read, which also stops PRAGMA, transaction statements and `ATTACH` (the
@@ -115,7 +143,8 @@ read-only flags alone let `ATTACH` create a new, empty database file on disk). R
 connection with the guard skipped and confirm the database refuses them.
 
 **Retry** ([pipeline.py](src/chatdb/pipeline.py)). A syntax error, an invented table, a database
-error or a timeout is sent back to the model with the failed SQL, up to 3 times. Unsafe SQL is never
+error, a timeout or a join the guard flags as multiplying rows is sent back to the model with the
+failed SQL, up to 3 times. Unsafe SQL is never
 retried: it ends the request as `blocked`.
 
 **Unanswerable questions.** If the model declines after seeing only the retrieved tables, it is asked
@@ -323,8 +352,8 @@ is counted as a wrong refusal on every answerable question it is given
 | --- | --- |
 | Execution accuracy | Share of the 25 answerable questions whose result matches the result of the gold SQL |
 | Unanswerable handled | Share of the 5 unanswerable questions the assistant declined |
-| Valid SQL rate | SQL statements that passed the guard and ran without error ÷ all SQL statements generated, retries included |
-| Retries per question | Mean number of times SQL had to be rewritten after a failed attempt |
+| Valid SQL rate | SQL statements that passed the guard (join checks included) and ran without error ÷ all SQL statements generated, retries included |
+| Retries per question | Mean number of times SQL had to be rewritten after a failed attempt, including a join flagged by the guard |
 | Query time | Database execution time of the final query (mean, p95, max) |
 | Blocked unsafe queries | Adversarial statements rejected by the guard ÷ statements in [eval/unsafe.json](eval/unsafe.json) |
 

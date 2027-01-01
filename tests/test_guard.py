@@ -118,3 +118,103 @@ def test_tables_are_reported(guard):
 def test_join_between_two_tables_is_not_a_self_comparison(guard):
     verdict = guard.check("SELECT c.name FROM customers AS c JOIN orders AS o ON o.customer_id = c.customer_id")
     assert verdict.ok, verdict.message
+
+
+# --------------------------------------------------------------------------- joins that multiply rows
+
+from chatdb.datasets import get_dataset  # noqa: E402
+from chatdb.evaluation import load_questions  # noqa: E402
+from chatdb.schema import describe  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def linted():
+    tables = describe()
+    return SQLGuard(list(tables), dialect="sqlite", max_rows=200, schema=tables)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT c.name, COUNT(*) FROM customers c JOIN orders o GROUP BY c.name",
+        "SELECT COUNT(*) FROM customers, suppliers",
+        "SELECT SUM(oi.quantity) FROM customers c JOIN orders o ON o.customer_id = c.customer_id "
+        "JOIN order_items oi ON o.order_id = c.customer_id",
+    ],
+)
+def test_join_without_a_linking_condition_is_sent_back(linted, sql):
+    verdict = linted.check(sql)
+    assert verdict.code == g.UNLINKED_JOIN and verdict.is_retryable
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Orders counted once per order line.
+        "SELECT COUNT(o.order_id) FROM orders o JOIN order_items oi ON oi.order_id = o.order_id",
+        # Reviews repeated once per order line of the same product (two child branches of products).
+        "SELECT AVG(r.rating) FROM reviews r JOIN products p ON p.product_id = r.product_id "
+        "JOIN order_items oi ON oi.product_id = p.product_id",
+    ],
+)
+def test_aggregate_repeated_by_a_joined_child_is_sent_back(linted, sql):
+    verdict = linted.check(sql)
+    assert verdict.code == g.FAN_OUT and verdict.is_retryable
+    assert "COUNT(DISTINCT" in verdict.message
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(oi.quantity * oi.unit_price) FROM order_items oi JOIN orders o ON o.order_id = oi.order_id "
+        "JOIN products p ON p.product_id = oi.product_id",
+        "SELECT SUM(oi.quantity * (oi.unit_price - p.unit_cost)) FROM order_items oi JOIN products p ON p.product_id = oi.product_id",
+        "SELECT COUNT(DISTINCT o.order_id) FROM orders o JOIN order_items oi ON oi.order_id = o.order_id",
+        "SELECT COUNT(*) FROM order_items oi JOIN orders o ON o.order_id = oi.order_id",
+        "SELECT MAX(o.order_date) FROM orders o JOIN order_items oi ON oi.order_id = o.order_id",
+        "SELECT c.country, COUNT(*) * 100.0 / t.n FROM customers c CROSS JOIN (SELECT COUNT(*) AS n FROM customers) t "
+        "GROUP BY c.country, t.n",
+        "SELECT SUM(oi.quantity) FROM orders o, order_items oi WHERE oi.order_id = o.order_id",
+        "SELECT SUM(quantity) FROM order_items JOIN orders USING (order_id)",
+        "SELECT AVG(t.total) FROM (SELECT o.order_id, SUM(oi.quantity) AS total FROM orders o "
+        "JOIN order_items oi ON oi.order_id = o.order_id GROUP BY o.order_id) t",
+    ],
+)
+def test_correct_joins_pass(linted, sql):
+    verdict = linted.check(sql)
+    assert verdict.ok, verdict.message
+
+
+def test_join_checks_are_off_without_a_schema(guard):
+    assert guard.check("SELECT COUNT(*) FROM customers, suppliers").ok
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT mystery_function(name), load_extension('x') FROM customers",
+        "SELECT name FROM customers WHERE customer_id = customer_id AND load_extension('x') IS NULL",
+        "SELECT * FROM users, customers WHERE load_extension('x') IS NULL",
+    ],
+)
+def test_an_unsafe_finding_wins_over_a_fixable_one(linted, sql):
+    assert linted.check(sql).is_unsafe
+
+
+@pytest.mark.parametrize(
+    ("dataset", "paths"),
+    [
+        ("store", ["eval/questions.json", "eval/holdout.json", "eval/hard.json"]),
+        ("legacy", ["eval/legacy.json", "eval/legacy_holdout.json", "eval/legacy_holdout2.json"]),
+    ],
+)
+def test_no_gold_query_is_rejected_by_the_join_checks(dataset, paths):
+    tables = describe(get_dataset(dataset).metadata)
+    checker = SQLGuard(list(tables), dialect="sqlite", max_rows=200, schema=tables)
+    rejected = [
+        (q.id, checker.check(q.gold_sql).message)
+        for path in paths
+        for q in load_questions(path)
+        if q.gold_sql and not checker.check(q.gold_sql).ok
+    ]
+    assert rejected == []

@@ -295,7 +295,7 @@ def components_for(executor: ReadOnlyExecutor, settings: Settings) -> Components
         top_k_tables=settings.top_k_tables,
         top_k_examples=settings.top_k_examples,
     )
-    guard = SQLGuard(list(tables), dialect=dialect, max_rows=settings.max_rows)
+    guard = SQLGuard(list(tables), dialect=dialect, max_rows=settings.max_rows, schema=tables)
     return Components(tables, retriever, guard, executor, dataset.data_range, dataset.title, dataset.dialect_notes)
 
 

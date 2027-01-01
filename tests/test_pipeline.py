@@ -161,3 +161,13 @@ def test_explain_prompt_flags_truncation(components):
     prompt = build_explain_prompt("Show order items", "SELECT ...", result)
     assert "cut off at the row limit" in prompt
     assert "Only the first 30 rows are shown" in prompt
+
+
+def test_a_double_counting_query_goes_back_to_the_model_and_the_retry_is_answered(make_pipeline):
+    wrong = "SELECT COUNT(o.order_id) AS n FROM orders o JOIN order_items oi ON oi.order_id = o.order_id"
+    right = "SELECT COUNT(DISTINCT o.order_id) AS n FROM orders o JOIN order_items oi ON oi.order_id = o.order_id"
+    pipeline, generator = make_pipeline([wrong, right])
+    answer = pipeline.ask("How many orders have at least one line?")
+    assert answer.outcome == "answered" and answer.retries == 1
+    assert answer.attempts[0].guard_code == "fan_out"
+    assert "COUNT(DISTINCT" in generator.calls[1]["failures"][0].error
