@@ -395,6 +395,32 @@ The accuracy evaluation with the model has not been run on PostgreSQL; the resul
 3. Write your own eval questions in the format of [eval/questions.json](eval/questions.json) and run
    `chatdb check` before `chatdb eval`.
 
+## Follow-up questions
+
+In the app a question can lean on the ones before it ("And in 2024?", "Only the business customers.",
+"How many of those were cancelled?"). Before answering, the model rewrites it as a question that stands
+on its own, from the last three answered questions and the SQL that answered them; everything after
+that (retrieval, the guard, the retries) is unchanged. The app shows the rewritten question
+("Understood as: ..."). A question that already stands on its own comes back unchanged, and if the
+rewrite fails the question is answered as typed.
+
+`chatdb followups` scores [eval/followups.json](eval/followups.json): 11 two-turn conversations on the
+store data, one of them a control whose second question is unrelated to the first. Only the last
+answer is scored against its gold query, and each last question is also asked without the history as
+a baseline. Gemini (`gemini-3.5-flash-lite`), one run on 2026-12-31:
+
+| | Correct |
+| --- | --- |
+| Last question, with the conversation | **11/11** |
+| Same question asked on its own | 2/11 |
+| Questions rewritten | 10 (the control was left unchanged) |
+| Cost | 51 model calls, about 79,000 input tokens (including the baseline) |
+
+The two that pass without history are the control and "What about the top 3 in Spain?", which names
+everything but the ranking measure. Eleven conversations and one run: this shows the mechanism works
+on typical follow-ups, not a rate to rely on. The rewrite prompt was written once and not tuned on
+these conversations.
+
 ## Lexical or dense retrieval
 
 Measured offline (no language model) on all six question sets: does the embedder rank every table the
