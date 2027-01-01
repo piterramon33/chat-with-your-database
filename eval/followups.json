@@ -1,0 +1,79 @@
+[
+  {
+    "id": "f01",
+    "category": "change the period",
+    "turns": ["What was the total revenue in 2025?", "And in 2024?"],
+    "ordered": false,
+    "gold_sql": "SELECT SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2024'"
+  },
+  {
+    "id": "f02",
+    "category": "add a filter",
+    "turns": ["How many customers are there in each country?", "Only the business customers."],
+    "ordered": false,
+    "gold_sql": "SELECT country, COUNT(*) AS customer_count FROM customers WHERE segment = 'business' GROUP BY country"
+  },
+  {
+    "id": "f03",
+    "category": "add a filter",
+    "turns": ["What is the total revenue for each product category?", "Just for 2025."],
+    "ordered": false,
+    "gold_sql": "SELECT cat.name AS category, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id JOIN categories AS cat ON cat.category_id = p.category_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2025' GROUP BY cat.category_id, cat.name"
+  },
+  {
+    "id": "f04",
+    "category": "change the filter and the size",
+    "turns": ["Who are the top 5 customers by total revenue? Show their names and revenue, highest first.", "What about the top 3 in Spain?"],
+    "ordered": true,
+    "gold_sql": "SELECT c.name, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id JOIN customers AS c ON c.customer_id = o.customer_id WHERE o.status = 'completed' AND c.country = 'Spain' GROUP BY c.customer_id, c.name ORDER BY revenue DESC LIMIT 3"
+  },
+  {
+    "id": "f05",
+    "category": "refer back to the result",
+    "turns": ["How many orders were placed in 2025, counting every status?", "How many of those were cancelled?"],
+    "ordered": false,
+    "gold_sql": "SELECT COUNT(*) AS cancelled_orders FROM orders WHERE strftime('%Y', order_date) = '2025' AND status = 'cancelled'"
+  },
+  {
+    "id": "f06",
+    "category": "break it down",
+    "turns": ["Which sales channel generated the most revenue in 2025?", "Show the revenue of every channel that year."],
+    "ordered": false,
+    "gold_sql": "SELECT o.channel, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2025' GROUP BY o.channel"
+  },
+  {
+    "id": "f07",
+    "category": "add a filter",
+    "turns": ["What is the average review rating for each product category, rounded to 2 decimals?", "Only count reviews written in 2025."],
+    "ordered": false,
+    "gold_sql": "SELECT cat.name AS category, ROUND(AVG(r.rating), 2) AS avg_rating FROM reviews AS r JOIN products AS p ON p.product_id = r.product_id JOIN categories AS cat ON cat.category_id = p.category_id WHERE strftime('%Y', r.review_date) = '2025' GROUP BY cat.category_id, cat.name"
+  },
+  {
+    "id": "f08",
+    "category": "change the period",
+    "turns": ["Show the revenue for each month of 2024, in chronological order.", "Now the same for 2025."],
+    "ordered": true,
+    "gold_sql": "SELECT SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS revenue FROM order_items AS oi JOIN orders AS o ON o.order_id = oi.order_id WHERE o.status = 'completed' AND strftime('%Y', o.order_date) = '2025' GROUP BY strftime('%Y-%m', o.order_date) ORDER BY strftime('%Y-%m', o.order_date)"
+  },
+  {
+    "id": "f09",
+    "category": "add a filter",
+    "turns": ["What is the average order value of completed orders?", "And for web orders only?"],
+    "ordered": false,
+    "gold_sql": "SELECT AVG(order_total) AS avg_order_value FROM (SELECT o.order_id, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS order_total FROM orders AS o JOIN order_items AS oi ON oi.order_id = o.order_id WHERE o.status = 'completed' AND o.channel = 'web' GROUP BY o.order_id) AS per_order"
+  },
+  {
+    "id": "f10",
+    "category": "refer back to the result",
+    "turns": ["How many customers have never placed an order?", "Which countries are they from? Give the count per country."],
+    "ordered": false,
+    "gold_sql": "SELECT c.country, COUNT(*) AS customers_without_orders FROM customers AS c WHERE NOT EXISTS (SELECT 1 FROM orders AS o WHERE o.customer_id = c.customer_id) GROUP BY c.country"
+  },
+  {
+    "id": "f11",
+    "category": "new question, no follow-up",
+    "turns": ["What was the total revenue in 2025?", "How many suppliers are there in each country?"],
+    "ordered": false,
+    "gold_sql": "SELECT country, COUNT(*) AS suppliers FROM suppliers GROUP BY country"
+  }
+]

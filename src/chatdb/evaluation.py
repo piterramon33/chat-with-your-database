@@ -230,6 +230,68 @@ def score_question(pipeline: Pipeline, question: Question) -> QuestionResult:
     )
 
 
+# --------------------------------------------------------------------------- follow-up conversations
+
+
+@dataclass(frozen=True)
+class Conversation:
+    """Questions asked in a row; only the last one is scored, and it depends on the earlier ones."""
+
+    id: str
+    category: str
+    turns: list[str]
+    ordered: bool
+    gold_sql: str
+
+    def as_question(self) -> Question:
+        return Question(self.id, self.category, self.turns[-1], "answer", self.ordered, self.gold_sql)
+
+
+def load_conversations(path: str | Path) -> list[Conversation]:
+    return [Conversation(**item) for item in json.loads(Path(path).read_text(encoding="utf-8"))]
+
+
+def _answer_matches(pipeline: Pipeline, answer, gold_sql: str, ordered: bool) -> bool:
+    if answer.outcome != ANSWERED or answer.truncated:
+        return False
+    gold = _reference(pipeline.executor).run(translate(gold_sql, pipeline.executor.sqlglot_dialect), max_rows=GOLD_ROW_CAP)
+    return results_match(gold.rows, answer.rows, ordered)
+
+
+def score_conversation(pipeline: Pipeline, conversation: Conversation) -> dict[str, Any]:
+    """Ask the turns in order with the conversation so far, score the last answer, and, as a baseline,
+    score the last question asked on its own."""
+    history = []
+    for turn in conversation.turns[:-1]:
+        history.append(pipeline.ask(turn, explain=False, history=history))
+    answer = pipeline.ask(conversation.turns[-1], explain=False, history=history)
+    alone = pipeline.ask(conversation.turns[-1], explain=False)
+    return {
+        "id": conversation.id,
+        "category": conversation.category,
+        "turns": conversation.turns,
+        "earlier_answered": all(a.outcome == ANSWERED for a in history),
+        "standalone_question": answer.standalone_question,
+        "outcome": answer.outcome,
+        "correct": _answer_matches(pipeline, answer, conversation.gold_sql, conversation.ordered),
+        "sql": answer.sql,
+        "alone_outcome": alone.outcome,
+        "alone_correct": _answer_matches(pipeline, alone, conversation.gold_sql, conversation.ordered),
+        "alone_sql": alone.sql,
+    }
+
+
+def summarise_conversations(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    n = len(rows)
+    return {
+        "conversations": n,
+        "follow_up_accuracy": round(sum(r["correct"] for r in rows) / n, 4),
+        "without_history_accuracy": round(sum(r["alone_correct"] for r in rows) / n, 4),
+        "earlier_turns_answered": round(sum(r["earlier_answered"] for r in rows) / n, 4),
+        "rewritten": sum(bool(r["standalone_question"]) for r in rows),
+    }
+
+
 def summarise(results: list[QuestionResult]) -> dict[str, Any]:
     answerable = [r for r in results if r.expected == "answer"]
     unanswerable = [r for r in results if r.expected == "unanswerable"]

@@ -27,7 +27,7 @@ from .config import Settings
 from .datasets import get_dataset
 from .embeddings import build_embedder
 from .executor import QueryFailed, QueryResult, QueryTimeout, ReadOnlyExecutor
-from .generation import FailedAttempt, GenerationError, Generator
+from .generation import FailedAttempt, GenerationError, Generator, Turn
 from .guard import SQLGuard
 from .retrieval import RetrievedContext, SchemaRetriever, load_examples
 from .schema import TableInfo, one_line_overview
@@ -56,6 +56,7 @@ class Answer:
     question: str
     outcome: str
     sql: str = ""  # the SQL that was executed (normalised and row-limited)
+    standalone_question: str = ""  # a follow-up as the model rewrote it, when it differs from the question
     columns: list[str] = field(default_factory=list)
     rows: list[tuple[Any, ...]] = field(default_factory=list)
     truncated: bool = False
@@ -79,6 +80,7 @@ class Answer:
         return {
             "ts": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
             "question": self.question,
+            "standalone_question": self.standalone_question,
             "outcome": self.outcome,
             "sql": self.sql,
             "message": self.message,
@@ -124,13 +126,34 @@ class Pipeline:
         self.trace = trace
         self.overview = one_line_overview(retriever.tables)
 
-    def ask(self, question: str, explain: bool = True) -> Answer:
+    def ask(self, question: str, explain: bool = True, history: list[Answer] | None = None) -> Answer:
+        """Answer ``question``. With ``history`` (earlier answers in the conversation), a follow-up such as
+        "and in 2024?" is first rewritten into a question that stands on its own."""
         started = time.perf_counter()
-        answer = self._ask(question.strip(), explain)
+        question = question.strip()
+        standalone, rewrite_ms = self._standalone(question, history or [])
+        answer = self._ask(standalone, explain)
+        answer.question = question
+        if standalone != question:
+            answer.standalone_question = standalone
+        answer.timings_ms["rewrite"] = rewrite_ms
         answer.timings_ms["total"] = (time.perf_counter() - started) * 1000.0
         if self.trace is not None:
             self.trace.write(answer)
         return answer
+
+    def _standalone(self, question: str, history: list[Answer]) -> tuple[str, float]:
+        # Only answered turns carry SQL that says what the earlier question meant.
+        turns = [Turn(a.standalone_question or a.question, a.sql) for a in history if a.outcome == ANSWERED and a.sql]
+        rewrite = getattr(self.generator, "rewrite_follow_up", None)
+        if not question or not turns or rewrite is None:
+            return question, 0.0
+        t0 = time.perf_counter()
+        try:
+            standalone = rewrite(question, turns).strip() or question
+        except GenerationError:
+            standalone = question  # answer the question as asked rather than fail
+        return standalone, (time.perf_counter() - t0) * 1000.0
 
     def _ask(self, question: str, explain: bool) -> Answer:
         answer = Answer(question=question, outcome=FAILED)

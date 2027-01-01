@@ -13,10 +13,14 @@ import json
 import sys
 import time
 from dataclasses import asdict, replace
+from pathlib import Path
 
 from .config import Settings
 from .datasets import NAMES as DATASET_NAMES, get_dataset
 from .evaluation import (
+    load_conversations,
+    score_conversation,
+    summarise_conversations,
     aggregate_reports,
     gold_query_times,
     harness_check,
@@ -225,6 +229,44 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_followups(args: argparse.Namespace) -> int:
+    settings = Settings.from_env()
+    if not credentials_available(settings.provider):
+        print(NO_CREDENTIALS, file=sys.stderr)
+        return 2
+    components = build_components(settings)
+    conversations = load_conversations(args.questions)
+    problems = harness_check(components.guard, components.executor, [c.as_question() for c in conversations])
+    if problems:
+        print("The conversations have problems; fix them before scoring:", *problems, sep="\n  - ", file=sys.stderr)
+        return 1
+    generator = build_generator(
+        settings, components.executor.sqlglot_dialect, components.data_range, components.dialect_notes
+    )
+    pipeline = build_pipeline(settings, generator, components)
+    print(f"Scoring {len(conversations)} conversations with {settings.model} (effort {settings.effort})...")
+    rows = []
+    for index, conversation in enumerate(conversations):
+        if index and args.pause:
+            time.sleep(args.pause)
+        row = score_conversation(pipeline, conversation)
+        rows.append(row)
+        mark = "ok  " if row["correct"] else "MISS"
+        alone = "ok" if row["alone_correct"] else "miss"
+        print(f"  {mark} {row['id']} (alone: {alone}) {' -> '.join(conversation.turns)}")
+        print(f"       understood as: {row['standalone_question'] or '(unchanged)'}", flush=True)
+    summary = summarise_conversations(rows)
+    summary["token_usage"] = dict(generator.usage)
+    summary["model"] = settings.model
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"followups-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    path.write_text(json.dumps({"summary": summary, "conversations": rows}, indent=2, default=str), encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+    print(f"Saved {path}")
+    return 0
+
+
 def cmd_runs(args: argparse.Namespace) -> int:
     paths = report_paths(args.reports)
     try:
@@ -267,6 +309,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--skip-prompts", action="store_true", help="skip the plain-language unsafe requests")
     p.add_argument("--out", default="reports", help="directory for the report files")
     p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser("followups", help="score follow-up questions asked within a conversation")
+    p.add_argument("--questions", default="eval/followups.json", help="path to the conversations JSON")
+    p.add_argument("--pause", type=float, default=0, help="seconds to wait between conversations")
+    p.add_argument("--out", default="reports", help="directory for the report file")
+    p.set_defaults(func=cmd_followups)
 
     p = sub.add_parser("runs", help="mean, min and max of each metric over several eval reports of one question set")
     p.add_argument("reports", nargs="+", help="eval report JSON files, or folders that contain them")

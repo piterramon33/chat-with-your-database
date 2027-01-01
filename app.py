@@ -46,6 +46,8 @@ def unique_columns(columns: list[str]) -> list[str]:
 
 
 def render_answer(answer: Answer) -> None:
+    if answer.standalone_question:
+        st.caption(f"Understood as: {answer.standalone_question}")
     if answer.outcome == ANSWERED:
         if answer.explanation:
             st.markdown(answer.explanation)
@@ -120,7 +122,7 @@ def page_chat(pipeline, settings) -> None:
             st.markdown(question)
         with st.chat_message("assistant"):
             with st.spinner("Writing and running the query..."):
-                answer = pipeline.ask(question)
+                answer = pipeline.ask(question, history=history)
             render_answer(answer)
         history.append(answer)
 

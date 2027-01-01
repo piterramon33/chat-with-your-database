@@ -86,6 +86,27 @@ told the result was cut off at a row limit, say that only the first rows are sho
 currency symbol and thousands separators. Do not describe the SQL.
 """
 
+REWRITE_SYSTEM_PROMPT = """\
+You turn the latest question in a conversation about a database into a question that stands on its own. \
+You are given the earlier questions, each with the SQL that answered it, and the latest question. If the \
+latest question depends on the earlier ones (for example "and in 2024?", "what about Spain?", "only the \
+top 3", "break that down by month"), rewrite it as one complete question that keeps every filter, \
+grouping and time period it carries over, and changes only what the latest question changes. If it \
+already stands on its own, return it unchanged. Write it in the language of the latest question. Return \
+only the question, with no explanation and no quotation marks.
+"""
+
+MAX_FOLLOW_UP_TURNS = 3
+
+
+@dataclass
+class Turn:
+    """An earlier question in the conversation and the SQL that answered it."""
+
+    question: str
+    sql: str
+
+
 SQL_OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -120,6 +141,8 @@ class Generator(Protocol):
     ) -> SQLDraft: ...
 
     def explain(self, question: str, sql: str, result: QueryResult) -> str: ...
+
+    # Optional: ``rewrite_follow_up(question, history) -> str``. The pipeline uses it when present.
 
 
 def build_sql_prompt(question: str, context: RetrievedContext, overview: str, failures: list[FailedAttempt]) -> str:
@@ -179,6 +202,14 @@ def build_explain_prompt(question: str, sql: str, result: QueryResult) -> str:
     )
 
 
+def build_rewrite_prompt(question: str, history: list[Turn]) -> str:
+    turns = "\n".join(
+        f"<turn>\n<question>{turn.question.strip()}</question>\n<sql>{turn.sql}</sql>\n</turn>"
+        for turn in history[-MAX_FOLLOW_UP_TURNS:]
+    )
+    return f"<earlier>\n{turns}\n</earlier>\n\n<latest_question>\n{question.strip()}\n</latest_question>"
+
+
 def credentials_available(provider: str = "claude") -> bool:
     """True when the client for ``provider`` is likely to find credentials."""
     if provider in API_KEY_VARIABLES:
@@ -224,6 +255,15 @@ class _PromptedGenerator:
             user=build_explain_prompt(question, sql, result),
             effort="low" if self.effort else "",
         ).strip()
+
+    def rewrite_follow_up(self, question: str, history: list[Turn]) -> str:
+        """The latest question rewritten to stand on its own, or the question itself if nothing came back."""
+        text = self._complete(
+            system=REWRITE_SYSTEM_PROMPT,
+            user=build_rewrite_prompt(question, history),
+            effort="low" if self.effort else "",
+        ).strip().strip('"').strip()
+        return text if 0 < len(text) <= 1000 else question
 
     def _complete(self, system: str, user: str, effort: str, schema: dict | None = None) -> str:
         """Send one request and return the reply's text, which follows ``schema`` when one is given."""
