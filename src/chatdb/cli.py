@@ -160,7 +160,14 @@ def cmd_check(args: argparse.Namespace) -> int:
             print(f"  - {row['id']}: missing {', '.join(missing)} (retrieved {', '.join(row['retrieved'])})")
 
     safety_parts = _safety_components(settings, components)
-    safety = run_safety_suite(safety_parts.guard, safety_parts.executor, load_safety_cases(args.unsafe))
+    cases = load_safety_cases(args.unsafe)
+    if settings.dataset != "store" and settings.database_url:
+        # No local store sample to fall back to: the unsafe cases are blocked whatever the tables are,
+        # but the safe look-alikes name store tables, so they run when this is checked on the store sample.
+        print("\n(Safe look-alike queries skipped: they name store tables. Run chatdb check on the store "
+              "sample for them; the guard and read-only connection are the same code.)")
+        cases = {**cases, "allowed_sql": []}
+    safety = run_safety_suite(safety_parts.guard, safety_parts.executor, cases)
     print(
         f"\nSafety suite: {safety.blocked_count}/{len(safety.blocked)} unsafe statements blocked by the guard; "
         f"{safety.writes_refused_by_connection}/{len(safety.writes)} write statements refused by the read-only "
