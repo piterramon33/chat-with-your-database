@@ -7,6 +7,8 @@ SQL, and runs it only if it is a safe, read-only query.
 
 ![The app answering "Who are our top 5 customers by revenue?" with a plain-English answer, the result table and the SQL it ran](docs/answer.png)
 
+What building and measuring it found, including where it fails and what surprised: [docs/findings.md](docs/findings.md).
+
 ```
 question
    │
