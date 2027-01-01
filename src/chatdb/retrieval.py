@@ -156,7 +156,9 @@ class SchemaRetriever:
         return []
 
     def retrieve(self, question: str) -> RetrievedContext:
-        query = self.embedder.embed([question])[0]
+        # Embedders may embed a question differently from a stored text (BGE's search instruction).
+        embed_query = getattr(self.embedder, "embed_query", self.embedder.embed)
+        query = embed_query([question])[0]
         table_hits = self._table_index.search(query, len(self.tables))
         example_hits = self._example_index.search(query, self.top_k_examples)
         scores = {table.name: score for table, score in table_hits}

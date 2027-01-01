@@ -395,13 +395,43 @@ The accuracy evaluation with the model has not been run on PostgreSQL; the resul
 3. Write your own eval questions in the format of [eval/questions.json](eval/questions.json) and run
    `chatdb check` before `chatdb eval`.
 
+## Lexical or dense retrieval
+
+Measured offline (no language model) on all six question sets: does the embedder rank every table the
+gold query needs among its top 3? The dense model is `BAAI/bge-small-en-v1.5` through fastembed, with
+questions prefixed by the search instruction BGE documents.
+
+| Question set | Lexical (default) | Dense, plain question | Dense, with instruction |
+| --- | --- | --- | --- |
+| Store, original (25 with SQL) | 76% | 72% | **80%** |
+| Store, held-out (14) | **64%** | 50% | 50% |
+| Store, hard (14) | **79%** | 57% | 64% |
+| Legacy (18) | **56%** | 33% | 33% |
+| Legacy, held-out (9) | **33%** | 22% | 22% |
+| Legacy, second held-out (8) | **38%** | 12% | 12% |
+
+- The dense model wins only on the 30 original questions, which the descriptions and examples were
+  written alongside. On every set written later it ranks worse, and on the legacy schema by the
+  widest margin, although cryptic names are where a semantic model was expected to help: the questions
+  share words with the plain-English descriptions, not with `so_hdr`, and word overlap is what the
+  lexical embedder scores.
+- What reaches the model is close either way: FK bridging, companions and the example's tables fill
+  most gaps. The dense embedder gets there with more tables in the prompt (4.7 against 3.7 on legacy).
+- Measuring found a bug: questions were embedded without BGE's instruction. fastembed 0.10's
+  `query_embed` does not add it for this model, so the embedder now adds it itself. On the top-3
+  measure it helps on two sets and changes nothing on the other four.
+- One small model, small schemas and one run each (the rankings are deterministic). A larger dense
+  model or a bigger schema could change the picture; the default stays lexical because it is measured
+  better here and needs no model download.
+
 ## Limitations
 
 - **The default embedder is lexical, not semantic.** `HashingEmbedder` runs offline with no model
   download; it matches shared and similar-looking words, so a question phrased with synonyms the
   descriptions do not contain can miss a table. The retry with the full schema covers that case at
-  the cost of one extra model call. An adapter for a dense embedder sits behind the same interface
-  (`CHATDB_EMBEDDER=fastembed`, `pip install "chatdb[dense]"`), but it has not been run or measured.
+  the cost of one extra model call. A dense embedder sits behind the same interface
+  (`CHATDB_EMBEDDER=fastembed`, `pip install "chatdb[dense]"`); measured against it, the lexical one
+  ranks tables better on these schemas (see [Lexical or dense retrieval](#lexical-or-dense-retrieval)).
 - **The vector store is an in-memory NumPy index**, rebuilt at start-up. That was a design choice
   for a corpus of 7 tables and 18 examples, not a limit of the approach; for hundreds of tables,
   swap `VectorIndex` for a vector database such as Chroma or pgvector.

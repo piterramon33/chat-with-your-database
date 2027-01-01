@@ -83,3 +83,21 @@ def test_retrieval_covers_the_eval_questions(components):
     # prompt still carries clearly fewer tables than the database has.
     assert report["all_needed_tables_retrieved"] >= 0.9, [r for r in report["rows"] if not r["complete"]]
     assert report["avg_tables_in_prompt"] < report["tables_in_database"] - 1
+
+
+def test_retriever_embeds_the_question_with_embed_query_when_the_embedder_has_one():
+    from chatdb.retrieval import SchemaRetriever
+
+    class RecordingEmbedder(HashingEmbedder):
+        def __init__(self):
+            super().__init__()
+            self.queries = []
+
+        def embed_query(self, texts):
+            self.queries.extend(texts)
+            return self.embed(texts)
+
+    embedder = RecordingEmbedder()
+    retriever = SchemaRetriever(describe(), load_examples(), embedder=embedder)
+    retriever.retrieve("How many customers are there?")
+    assert embedder.queries == ["How many customers are there?"]

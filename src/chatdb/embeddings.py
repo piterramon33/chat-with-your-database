@@ -99,6 +99,9 @@ class HashingEmbedder:
         return matrix / np.where(norms == 0.0, 1.0, norms)
 
 
+BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
+
+
 class FastEmbedEmbedder:
     """Dense sentence embeddings from ``fastembed`` (``pip install "chatdb[dense]"``)."""
 
@@ -108,6 +111,7 @@ class FastEmbedEmbedder:
         except ImportError as exc:  # pragma: no cover - depends on an optional package
             raise RuntimeError('fastembed is not installed. Run: pip install "chatdb[dense]"') from exc
         self._model = TextEmbedding(model_name=model_name)
+        self._query_prefix = BGE_QUERY_PREFIX if "bge" in model_name.lower() else ""
 
     def fit(self, corpus: list[str]) -> None:
         return None
@@ -116,6 +120,11 @@ class FastEmbedEmbedder:
         matrix = np.asarray(list(self._model.embed(texts)), dtype=np.float64)
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
         return matrix / np.where(norms == 0.0, 1.0, norms)
+
+    def embed_query(self, texts: list[str]) -> np.ndarray:
+        """Embed questions. BGE models expect a search instruction before a short query (fastembed
+        0.10's ``query_embed`` does not add it for them); the table descriptions are embedded without it."""
+        return self.embed([self._query_prefix + text for text in texts])
 
 
 def build_embedder(kind: str = "hashing", model_name: str = "BAAI/bge-small-en-v1.5") -> Embedder:
