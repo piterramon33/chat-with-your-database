@@ -57,3 +57,42 @@ jobs:
         env:
           CHATDB_DATABASE_URL: postgresql+psycopg://chatdb_reader:reader-only@localhost:5432/chatdb_store
         run: chatdb check
+
+  docker:
+    # docker compose up from a clean checkout: builds the image, loads both samples into PostgreSQL,
+    # starts the app, then runs the offline checks inside the container as the read-only role.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start
+        run: docker compose up -d --build
+      - name: Wait for the app
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8501/_stcore/health; then echo " (ready after about $((i * 5)) s)"; exit 0; fi
+            sleep 5
+          done
+          echo "The app did not become healthy"; exit 1
+      - name: Both samples were loaded
+        run: |
+          docker compose logs setup | grep -E "chatdb_store: .* readable by chatdb_reader"
+          docker compose logs setup | grep -E "chatdb_legacy: .* readable by chatdb_reader"
+      - name: Checks inside the container (store sample)
+        run: docker compose exec -T app chatdb check
+      - name: Checks inside the container (legacy sample)
+        run: >-
+          docker compose exec -T
+          -e CHATDB_DATASET=legacy
+          -e CHATDB_DATABASE_URL=postgresql+psycopg://chatdb_reader:reader-only@db:5432/chatdb_legacy
+          app chatdb check
+      - name: The app's role can read but not write
+        run: |
+          reader="postgresql://chatdb_reader:reader-only@localhost:5432/chatdb_store"
+          docker compose exec -T db psql "$reader" -tAc "SELECT COUNT(*) FROM customers"
+          if docker compose exec -T db psql "$reader" -c "DELETE FROM customers" 2> err.txt; then
+            echo "the reader role was allowed to write"; exit 1
+          fi
+          grep "permission denied" err.txt
+      - name: Logs
+        if: always()
+        run: docker compose ps -a && docker compose logs --tail 80

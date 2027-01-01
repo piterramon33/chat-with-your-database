@@ -28,6 +28,27 @@ explain ───► plain-English answer, the result table and the SQL used
 
 ## Quick start
 
+### With Docker (one command)
+
+```bash
+docker compose up --build
+```
+
+Then open http://localhost:8501. This starts PostgreSQL 16, loads both samples into it, creates a
+`chatdb_reader` role that can only `SELECT`, and starts the app logged in as that role, so the
+database itself refuses writes even before the guard and the read-only transaction do. To ask
+questions, put `GEMINI_API_KEY` (or `ANTHROPIC_API_KEY`) in a `.env` file next to
+`docker-compose.yml` first; without a key the app still opens and the "Test the SQL guard" page
+works. Add `CHATDB_DATASET=legacy` to `.env` for the messy sample.
+
+The default passwords in [docker-compose.yml](docker-compose.yml) are for a database that runs only
+on your machine and holds only fictional data; set `POSTGRES_PASSWORD` and `CHATDB_READER_PASSWORD`
+in `.env` to change them. The database port is not published, only the app's. A CI job runs this
+exact setup from a clean checkout: it waits for the app, runs `chatdb check` inside the container
+against both samples as the read-only role, and confirms that role cannot delete rows.
+
+### Without Docker
+
 ```bash
 python -m venv .venv
 .venv\Scripts\activate            # Windows   (macOS/Linux: source .venv/bin/activate)
@@ -523,6 +544,9 @@ eval/
   legacy_holdout2.json     9 more unseen legacy questions, written before the rules block
   unsafe.json              adversarial SQL, safe look-alikes, and plain-language write requests
 tests/                     pytest suite (no network, no API key)
+Dockerfile                 app image (runs as an unprivileged user)
+docker-compose.yml         PostgreSQL + sample loading + app, one command
+docker/setup_postgres.py   loads both samples and creates the read-only role
 ```
 
 ## License

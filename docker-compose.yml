@@ -1,0 +1,47 @@
+# One command: docker compose up --build
+# Then open http://localhost:8501. Put GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env to ask questions;
+# without a key the app still opens and the SQL guard page works.
+#
+# The passwords below are defaults for a database that lives only on your machine and holds only
+# the fictional sample data. Set POSTGRES_PASSWORD and CHATDB_READER_PASSWORD in .env to change them.
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  # Loads both samples and creates the read-only role, then exits.
+  setup:
+    build: .
+    command: ["python", "docker/setup_postgres.py"]
+    environment:
+      CHATDB_ADMIN_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/postgres
+      CHATDB_READER_PASSWORD: ${CHATDB_READER_PASSWORD:-reader-only}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build: .
+    ports:
+      - "8501:8501"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # The app logs in as the role that can only SELECT. CHATDB_DATASET=legacy switches to the messy sample.
+      CHATDB_DATABASE_URL: postgresql+psycopg://chatdb_reader:${CHATDB_READER_PASSWORD:-reader-only}@db:5432/chatdb_${CHATDB_DATASET:-store}
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
