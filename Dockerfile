@@ -17,8 +17,9 @@ COPY app.py ./
 COPY eval ./eval
 COPY docker ./docker
 
-# The app never needs to write; run it as an unprivileged user.
-RUN useradd --create-home --uid 10001 chatdb
+# Run as an unprivileged user. The only place it writes is feedback/ (the thumbs up/down ratings),
+# which docker-compose.yml keeps on a named volume.
+RUN useradd --create-home --uid 10001 chatdb && mkdir -p /app/feedback && chown chatdb /app/feedback
 USER chatdb
 
 EXPOSE 8501

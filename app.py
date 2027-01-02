@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from chatdb.config import Settings
+from chatdb.feedback import DOWN, UP, FeedbackLog
 from chatdb.generation import build_generator, credentials_available
 from chatdb.pipeline import ANSWERED, BLOCKED, UNANSWERABLE, Answer, build_components, build_pipeline
 
@@ -32,7 +33,8 @@ def load():
         generator = build_generator(
             settings, components.executor.sqlglot_dialect, components.data_range, components.dialect_notes
         )
-    return settings, components, build_pipeline(settings, generator, components)
+    feedback = FeedbackLog(settings.feedback_path) if settings.feedback_path else None
+    return settings, components, build_pipeline(settings, generator, components), feedback
 
 
 def unique_columns(columns: list[str]) -> list[str]:
@@ -87,7 +89,35 @@ def render_answer(answer: Answer) -> None:
                 st.caption(attempt.error)
 
 
-def page_chat(pipeline, settings) -> None:
+def save_rating(log: FeedbackLog, answer: Answer, settings, rating: str, comment: str = "") -> None:
+    try:
+        log.record(answer, rating, comment, dataset=settings.dataset, model=f"{settings.provider}:{settings.model}")
+    except OSError as exc:  # a read-only disk must not break the chat
+        st.toast(f"Could not save the rating: {exc}")
+
+
+def render_feedback(answer: Answer, log: FeedbackLog | None, settings) -> None:
+    """Thumbs up or down under an answer. A thumbs down asks, optionally, what was wrong."""
+    if log is None:
+        return
+    rating_key, comment_key = f"rating_{answer.answer_id}", f"comment_{answer.answer_id}"
+
+    def on_rating() -> None:
+        value = st.session_state.get(rating_key)
+        if value is not None:
+            save_rating(log, answer, settings, UP if value == 1 else DOWN, st.session_state.get(comment_key, ""))
+
+    def on_comment() -> None:
+        if st.session_state.get(rating_key) == 0:
+            save_rating(log, answer, settings, DOWN, st.session_state.get(comment_key, ""))
+
+    st.feedback("thumbs", key=rating_key, on_change=on_rating)
+    if st.session_state.get(rating_key) == 0:
+        st.text_input("What was wrong? (optional)", key=comment_key, on_change=on_comment,
+                      placeholder="For example: it counted cancelled orders")
+
+
+def page_chat(pipeline, settings, feedback: FeedbackLog | None = None) -> None:
     st.title("Chat with your database")
     st.caption(
         "Ask a business question in plain English. The assistant writes SQL, checks that it is a safe "
@@ -107,6 +137,7 @@ def page_chat(pipeline, settings) -> None:
             st.markdown(answer.question)
         with st.chat_message("assistant"):
             render_answer(answer)
+            render_feedback(answer, feedback, settings)
 
     if not history and ready:
         st.markdown("**Try one of these:**")
@@ -124,6 +155,7 @@ def page_chat(pipeline, settings) -> None:
             with st.spinner("Writing and running the query..."):
                 answer = pipeline.ask(question, history=history)
             render_answer(answer)
+            render_feedback(answer, feedback, settings)
         history.append(answer)
 
 
@@ -181,8 +213,8 @@ def sidebar(settings, components) -> str:
     return page
 
 
-settings, components, pipeline = load()
+settings, components, pipeline, feedback = load()
 if sidebar(settings, components) == "Ask a question":
-    page_chat(pipeline, settings)
+    page_chat(pipeline, settings, feedback)
 else:
     page_guard(components)

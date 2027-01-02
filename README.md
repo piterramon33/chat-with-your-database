@@ -473,6 +473,31 @@ everything but the ranking measure. Eleven conversations and one run: this shows
 on typical follow-ups, not a rate to rely on. The rewrite prompt was written once and not tuned on
 these conversations.
 
+## Feedback from the app
+
+Every answer in the chat has a thumbs up and a thumbs down. A thumbs down also asks, optionally, what
+was wrong. Each rating is appended to `feedback/feedback.jsonl` with the question, the outcome and the
+SQL the model wrote ([feedback.py](src/chatdb/feedback.py)). Changing a rating adds a new line, and the
+latest one wins. The file holds what people typed, so it stays on the machine: it is in `.gitignore`
+and is never sent anywhere. Set `CHATDB_FEEDBACK` to another path, or to `off` to hide the buttons.
+
+```bash
+chatdb feedback                                   # totals, and every thumbs down with its SQL
+chatdb feedback --export eval/from_feedback.json  # draft questions in the eval/questions.json format
+```
+
+The export is a draft for a person to finish. It is never used by the evaluation automatically:
+
+- A thumbs up on an answer keeps the model's SQL as a *provisional* gold query. A rating says the
+  person was satisfied, not that the number is right, so check it.
+- A thumbs up on a refusal becomes an unanswerable question.
+- A thumbs down comes with no gold SQL and the comment in its category, so
+  `chatdb check --questions eval/from_feedback.json` flags it until someone writes the correct query.
+- Blocked and failed answers are left out.
+
+This is how the evaluation can grow from real questions instead of ones written for it. No real users
+have rated anything yet, so it has not grown the evaluation so far.
+
 ## Lexical or dense retrieval
 
 Measured offline (no language model) on all six question sets: does the embedder rank every table the
@@ -535,6 +560,7 @@ src/chatdb/
   executor.py              read-only execution, row limit, timeout
   pipeline.py              retrieve → generate → validate → execute → retry → explain
   evaluation.py            scorer, safety suite, retrieval report
+  feedback.py              thumbs up/down log and export as draft eval questions
   cli.py                   chatdb command
   data/examples.json       example question/SQL pairs for retrieval
 eval/
@@ -549,6 +575,7 @@ tests/                     pytest suite (no network, no API key)
 Dockerfile                 app image (runs as an unprivileged user)
 docker-compose.yml         PostgreSQL + sample loading + app, one command
 docker/setup_postgres.py   loads both samples and creates the read-only role
+feedback/                  ratings given in the app (local only, not in git)
 ```
 
 ## License

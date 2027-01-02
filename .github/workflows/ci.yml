@@ -93,6 +93,8 @@ jobs:
             echo "the reader role was allowed to write"; exit 1
           fi
           grep "permission denied" err.txt
+      - name: The app can save ratings
+        run: docker compose exec -T app sh -c 'touch /app/feedback/.probe && rm /app/feedback/.probe && chatdb feedback'
       - name: Logs
         if: always()
         run: docker compose ps -a && docker compose logs --tail 80

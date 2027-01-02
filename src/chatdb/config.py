@@ -62,6 +62,12 @@ def resolve_provider(choice: str) -> str:
     return choice
 
 
+def _feedback_path(value: str) -> str:
+    if value.strip().lower() in ("off", "0", "false", "no", "none"):
+        return ""
+    return value.strip() or str(PROJECT_ROOT / "feedback" / "feedback.jsonl")
+
+
 @dataclass(frozen=True)
 class Settings:
     # Database. Empty means the bundled SQLite sample named by dataset.
@@ -85,6 +91,8 @@ class Settings:
     fallbacks: bool = True  # Claude only: re-run a declined request on a fallback model
     # Optional JSONL trace of every question.
     trace_path: str = ""
+    # Ratings given in the app (thumbs up or down); empty turns the buttons off.
+    feedback_path: str = str(PROJECT_ROOT / "feedback" / "feedback.jsonl")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -110,4 +118,5 @@ class Settings:
             base_url=env.get("CHATDB_BASE_URL") or DEFAULT_BASE_URLS[provider],
             fallbacks=env.get("CHATDB_FALLBACKS", "on").lower() not in ("off", "0", "false", "no"),
             trace_path=env.get("CHATDB_TRACE", ""),
+            feedback_path=_feedback_path(env.get("CHATDB_FEEDBACK", "")),
         )

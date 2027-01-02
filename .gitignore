@@ -16,3 +16,6 @@ build/
 data/*.db
 reports/
 traces/
+
+# Ratings given in the app (they contain the questions people typed)
+feedback/

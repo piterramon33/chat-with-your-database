@@ -39,9 +39,12 @@ services:
     environment:
       # The app logs in as the role that can only SELECT. CHATDB_DATASET=legacy switches to the messy sample.
       CHATDB_DATABASE_URL: postgresql+psycopg://chatdb_reader:${CHATDB_READER_PASSWORD:-reader-only}@db:5432/chatdb_${CHATDB_DATASET:-store}
+    volumes:
+      - feedback:/app/feedback  # ratings given in the app; read them with: docker compose exec app chatdb feedback
     depends_on:
       setup:
         condition: service_completed_successfully
 
 volumes:
   pgdata:
+  feedback:

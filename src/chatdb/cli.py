@@ -285,6 +285,45 @@ def cmd_runs(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_feedback(args: argparse.Namespace) -> int:
+    from .feedback import DOWN, load_feedback, summarise, to_candidates
+
+    path = args.path or Settings.from_env().feedback_path
+    if not path:
+        print("Feedback is turned off (CHATDB_FEEDBACK=off).")
+        return 1
+    entries = load_feedback(path)
+    if not entries:
+        print(f"No ratings yet in {path}.")
+        return 0
+    totals = summarise(entries)
+    print(f"{totals['rated']} rated answers in {path}: {totals['up']} thumbs up, {totals['down']} thumbs down "
+          f"({totals['with_comment']} with a comment)")
+    for outcome, counts in totals["by_outcome"].items():
+        print(f"  {outcome:<13} up {counts['up']:>3}   down {counts['down']:>3}")
+    down = [e for e in entries if e["rating"] == DOWN]
+    if down:
+        print("\nThumbs down:")
+    for entry in down:
+        print(f"- [{entry['outcome']}] {entry.get('standalone_question') or entry['question']}")
+        if entry.get("comment"):
+            print(f"    comment: {entry['comment']}")
+        if entry.get("model_sql"):
+            print(f"    sql: {' '.join(entry['model_sql'].split())[:300]}")
+    if args.export:
+        out = Path(args.export)
+        if out.exists() and not args.force:
+            print(f"\n{out} already exists. Use --force to overwrite it.")
+            return 1
+        drafts = to_candidates(entries)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(drafts, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"\nWrote {len(drafts)} draft questions to {out}. Check each one before using it: thumbs-up SQL is "
+              "only provisional gold, and thumbs-down questions need a correct gold query "
+              f"(chatdb check --questions {out} lists what is missing).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="chatdb", description="Chat with your database (text-to-SQL).")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -326,6 +365,12 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("runs", help="mean, min and max of each metric over several eval reports of one question set")
     p.add_argument("reports", nargs="+", help="eval report JSON files, or folders that contain them")
     p.set_defaults(func=cmd_runs)
+
+    p = sub.add_parser("feedback", help="summarise the thumbs up/down given in the app, and export them as draft eval questions")
+    p.add_argument("--path", help="feedback file (default: CHATDB_FEEDBACK or feedback/feedback.jsonl)")
+    p.add_argument("--export", help="write draft questions in the eval/questions.json format to this file")
+    p.add_argument("--force", action="store_true", help="overwrite the export file if it exists")
+    p.set_defaults(func=cmd_feedback)
 
     args = parser.parse_args(argv)
     return args.func(args)

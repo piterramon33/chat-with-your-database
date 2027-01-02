@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -66,6 +67,7 @@ class Answer:
     retrieved_tables: list[str] = field(default_factory=list)
     example_questions: list[str] = field(default_factory=list)
     timings_ms: dict[str, float] = field(default_factory=dict)
+    answer_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])  # links a rating to its trace line
 
     @property
     def sql_attempts(self) -> list[Attempt]:
@@ -79,6 +81,7 @@ class Answer:
     def to_record(self, max_rows: int = 20) -> dict[str, Any]:
         return {
             "ts": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "answer_id": self.answer_id,
             "question": self.question,
             "standalone_question": self.standalone_question,
             "outcome": self.outcome,
