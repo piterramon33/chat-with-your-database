@@ -122,7 +122,9 @@ Most sets here end at 100%, which is less informative than it sounds:
 - **Follow-ups show the size of an effect more clearly than accuracy does.** Rewriting "and in 2024?"
   into a standalone question from the conversation got all 11 conversations right (10 follow-ups and
   one control whose second question is unrelated). The same last questions asked without history got
-  2 of 11.
+  2 of 11. A harder set written afterwards (14 conversations, corrections, pronouns over three turns,
+  "the second one", four turns collapsed into one number) gave 14 of 14 with history and 2 of 14
+  without. Both sets are now saturated, so they show the mechanism works, not that it cannot fail.
 
 ## What is still open
 

@@ -473,6 +473,28 @@ everything but the ranking measure. Eleven conversations and one run: this shows
 on typical follow-ups, not a rate to rely on. The rewrite prompt was written once and not tuned on
 these conversations.
 
+[eval/followups_hard.json](eval/followups_hard.json) is a harder set, written after that run and
+with no code change since: 14 conversations, 8 of them three or four turns long. They cover
+corrections that replace a filter or the metric ("No wait, I meant consumer customers"), pronouns
+across turns ("Who supplies it?" then "Which country is that supplier based in?"), a reference to a
+row of the last result ("For the second one..."), combining two earlier answers ("the difference
+between the two years"), dropping or resetting part of the context, four turns collapsed into one
+number, and a control. Run it with `chatdb followups --questions eval/followups_hard.json`. Gemini,
+one run on 2027-01-02:
+
+| | Correct |
+| --- | --- |
+| Last question, with the conversation | **14/14** |
+| Same question asked on its own | 2/14 (the control and "Forget the country: ...") |
+| Questions rewritten | 13 (the control was left unchanged) |
+| Cost | 81 model calls, about 113,000 input tokens (including the baseline) |
+
+The trickiest SQL was checked by hand rather than trusting the scorer, and it is right. One detail
+to note: for "the second one" the model took the top three categories in a CTE and then `OFFSET 1`
+without a second `ORDER BY`. SQLite keeps the order, but SQL does not promise it, so on another
+database that query could pick the wrong category. Like the easy set, this one is now saturated:
+it shows follow-ups work on these patterns, and it can no longer detect an improvement.
+
 ## Feedback from the app
 
 Every answer in the chat has a thumbs up and a thumbs down. A thumbs down also asks, optionally, what

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from conftest import ScriptedGenerator
 
 from chatdb.generation import GenerationError, Turn, _PromptedGenerator, build_rewrite_prompt
@@ -131,9 +133,21 @@ def test_score_conversation_compares_with_and_without_history(components, settin
     assert summary["follow_up_accuracy"] == 1.0 and summary["without_history_accuracy"] == 0.0
 
 
-def test_bundled_conversations_load_and_gold_queries_pass_the_harness(components):
+@pytest.mark.parametrize("path", ["eval/followups.json", "eval/followups_hard.json"])
+def test_bundled_conversations_load_and_gold_queries_pass_the_harness(components, path):
     from chatdb.evaluation import harness_check, load_conversations
 
-    conversations = load_conversations("eval/followups.json")
+    conversations = load_conversations(path)
     assert len(conversations) >= 10 and all(len(c.turns) >= 2 for c in conversations)
+    assert len({c.id for c in conversations}) == len(conversations)
     assert harness_check(components.guard, components.executor, [c.as_question() for c in conversations]) == []
+
+
+def test_hard_conversations_are_new_and_longer():
+    from chatdb.evaluation import load_conversations
+
+    easy = load_conversations("eval/followups.json")
+    hard = load_conversations("eval/followups_hard.json")
+    assert not {c.id for c in easy} & {c.id for c in hard}
+    assert not {c.turns[-1] for c in easy} & {c.turns[-1] for c in hard}
+    assert sum(len(c.turns) >= 3 for c in hard) >= len(hard) // 2
